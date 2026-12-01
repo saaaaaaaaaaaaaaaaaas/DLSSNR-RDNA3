@@ -5,17 +5,18 @@
 #   vulkan/              ReShade as a Vulkan layer, for Vulkan and D3D9 games
 #   optiscaler/          OptiScaler (the official nightly, unmodified) and our NR plugin for it (x86_64 only)
 #   model-tools/         rebuilds the model from nvngx_dlssnr.dll at install time
-#   experimental/        makes CC_SMALL_FP8_EXPERIMENTAL's weights from the small model at install time
-#   optimized/           makes CC_SILVER_AARDWOLD_OPTIMIZED's weights from the 310.8 model at install time
+#   CC_SMALL_FP8_OPTIMIZED/        makes CC_SMALL_FP8_OPTIMIZED's weights from CC_SMALL_FP8's at install time
+#   CC_SILVER_AARDWOLD_OPTIMIZED/  makes CC_SILVER_AARDWOLD_OPTIMIZED's weights from CC_SILVER_AARDWOLD's at install time
 #   install.sh, README.txt
 #
 #   NR_ARCH=x86_64|i686 bash linux/build/build_package.sh [build dir]
-#   NR_MODEL=CC_SILVER_AARDWOLD.bin put this model in the package (made from your own DLL by
+#   NR_MODEL_SILVER_AARDWOLD=CC_SILVER_AARDWOLD.bin  put this model in the package (made from your own DLL by
 #                       linux/package/model-tools/extract_model.sh); without it
 #                       install.sh needs --dll
 #   NR_MODEL_SMALL=CC_SMALL_FP8.bin  with NR_MODEL: the new model too (from the 310.9.16 DLL)
 #   NR_GPU=rdna3|rdna4  the network to build (linux/build/arch/); default rdna4. An rdna3 package
 #                       carries -rdna3 in its name
+#   NR_MODEL_SMALL_FP8=CC_SMALL_FP8.bin  with NR_MODEL_SILVER_AARDWOLD: CC_SMALL_FP8 too (from the 310.9.16 DLL)
 #   NR_VERSION=...      override the version (default: from the git tags, linux/build/version.sh)
 #   NR_SHADER_PROFILE=z1-extreme  explicit Z1 Extreme shader tuning (NR_GPU=rdna3)
 #                     z1-extreme-turbo allow image-changing C32 arithmetic
@@ -26,8 +27,8 @@
 # built again with NR_INT4=1 (this script with NR_INT4=1 NR_PROGRAMS_ONLY=1), the network with them, their data, the
 # Vulkan layer and the install-time weights generator (build_int4.sh).
 set -euo pipefail
-model=${NR_MODEL:+$(realpath -- "$NR_MODEL")}
-small=${NR_MODEL_SMALL:+$(realpath -- "$NR_MODEL_SMALL")}
+model=${NR_MODEL_SILVER_AARDWOLD:+$(realpath -- "$NR_MODEL_SILVER_AARDWOLD")}
+model_small_fp8=${NR_MODEL_SMALL_FP8:+$(realpath -- "$NR_MODEL_SMALL_FP8")}
 cd -- "$(dirname -- "$0")/../.."
 source linux/build/reproducible.sh
 bash linux/build/check_paths.sh   # UTF-8 paths only in the Windows code (a game folder with any letters)
@@ -41,6 +42,7 @@ mkdir -p -- "$out"
 
 cxx=${NR_MINGW:-$arch-w64-mingw32-g++}
 cc=${NR_MINGW_CC:-$arch-w64-mingw32-gcc}
+source linux/build/parallel.sh
 command -v "$cxx" >/dev/null || { echo "no mingw cross compiler ($cxx)" >&2; exit 1; }
 minhook=artifacts/ref/DLSS5-Feeder/external/minhook
 reshade_inc=artifacts/ref/DLSS5-Feeder/external/reshade/include
@@ -63,25 +65,26 @@ common=(-std=c++17 -O2 -DNDEBUG -Itoolchain/Vulkan-Headers/include -Ilinux/src -
 common+=(-DNR_RESHADE_ROUTE=1)
 [[ "$gpu" != rdna3 ]] || common+=(-DNR_ARCH_RDNA3=1)
 [[ "${NR_INT4:-0}" == 1 ]] && common+=(-DNR_INT4=1)   # the build of the programs with the int4 layers (int4/ below)
-"$cxx" "${common[@]}" "${NR_PRODUCT_DEFINES[@]}" -c linux/src/core/nr_runtime.cpp -o "$out/nr_runtime.o"
-"$cxx" "${common[@]}" -c linux/src/core/nr_native_plan.cpp -o "$out/nr_native_plan.o"
-"$cxx" "${common[@]}" -c linux/src/core/nr_renodx.cpp -o "$out/nr_renodx.o"
-"$cxx" "${common[@]}" -c linux/src/core/nr_wilsjo2.cpp -o "$out/nr_wilsjo2.o"   # its Stage: HUD FIX on this route
-"$cxx" "${common[@]}" -c linux/src/pe/nr_pe_log.cpp -o "$out/log.o"
-"$cxx" "${common[@]}" -c linux/src/pe/nr_pe_interop.cpp -o "$out/interop.o"
-"$cxx" "${common[@]}" -c linux/src/pe/nr_vram_ledger.cpp -o "$out/vram_ledger.o"
-"$cxx" "${common[@]}" -I"$minhook/include" -c linux/src/pe/nr_pe_vkdevice.cpp -o "$out/vkdevice.o"
-"$cxx" "${common[@]}" -c linux/src/pe/nr_pe_session.cpp -o "$out/session.o"
-"$cxx" "${common[@]}" -c linux/src/pe/nr_pe_config.cpp -o "$out/config.o"
-"$cxx" "${common[@]}" -c linux/src/pe/nr_screenshot.cpp -o "$out/screenshot.o"
+par "$cxx" "${common[@]}" "${NR_PRODUCT_DEFINES[@]}" -c linux/src/core/nr_runtime.cpp -o "$out/nr_runtime.o"
+par "$cxx" "${common[@]}" -c linux/src/core/nr_native_plan.cpp -o "$out/nr_native_plan.o"
+par "$cxx" "${common[@]}" -c linux/src/core/nr_renodx.cpp -o "$out/nr_renodx.o"
+par "$cxx" "${common[@]}" -c linux/src/core/nr_frame_reuse.cpp -o "$out/nr_frame_reuse.o"   # NRFrameReuse
+par "$cxx" "${common[@]}" -c linux/src/core/nr_wilsjo2.cpp -o "$out/nr_wilsjo2.o"   # its Stage: HUD FIX on this route
+par "$cxx" "${common[@]}" -c linux/src/pe/nr_pe_log.cpp -o "$out/log.o"
+par "$cxx" "${common[@]}" -c linux/src/pe/nr_pe_interop.cpp -o "$out/interop.o"
+par "$cxx" "${common[@]}" -c linux/src/pe/nr_vram_ledger.cpp -o "$out/vram_ledger.o"
+par "$cxx" "${common[@]}" -I"$minhook/include" -c linux/src/pe/nr_pe_vkdevice.cpp -o "$out/vkdevice.o"
+par "$cxx" "${common[@]}" -c linux/src/pe/nr_pe_session.cpp -o "$out/session.o"
+par "$cxx" "${common[@]}" -c linux/src/pe/nr_pe_config.cpp -o "$out/config.o"
+par "$cxx" "${common[@]}" -c linux/src/pe/nr_screenshot.cpp -o "$out/screenshot.o"
 # ReShade's headers include <Windows.h>; the case shim maps that onto mingw's.
-"$cxx" "${common[@]}" -Ilinux/src/pe/reshade_compat -I"$reshade_inc" -I"$minhook/include" \
+par "$cxx" "${common[@]}" -Ilinux/src/pe/reshade_compat -I"$reshade_inc" -I"$minhook/include" \
     -Iartifacts/ref/DLSS5-Feeder/external/imgui -Ilinux/src/ui -c linux/src/pe/nr_reshade_addon.cpp -o "$out/reshade_addon.o"
 for unit in hook buffer trampoline; do
-    "$cc" -O2 -I"$minhook/include" -I"$minhook/src" -c "$minhook/src/$unit.c" -o "$out/mh_$unit.o"
+    par "$cc" -O2 -I"$minhook/include" -I"$minhook/src" -c "$minhook/src/$unit.c" -o "$out/mh_$unit.o"
 done
 hde=hde64; [[ "$arch" == i686 ]] && hde=hde32
-"$cc" -O2 -I"$minhook/include" -I"$minhook/src" -c "$minhook/src/hde/$hde.c" -o "$out/mh_$hde.o"
+par "$cc" -O2 -I"$minhook/include" -I"$minhook/src" -c "$minhook/src/hde/$hde.c" -o "$out/mh_$hde.o"
 ldflags=(-ld3d12 -ldxgi -ldwmapi -lgdi32 -lole32 -static -static-libgcc -static-libstdc++)
 [[ "$arch" == i686 ]] && ldflags+=(-Wl,--kill-at)   # undecorated stdcall exports
 
@@ -91,8 +94,9 @@ ldflags=(-ld3d12 -ldxgi -ldwmapi -lgdi32 -lole32 -static -static-libgcc -static-
 # Hunter Wilds dies from that). Every vk* call goes through a pointer instead,
 # filled by nr_vk_load() once the game has loaded Vulkan. The symbol list is
 # whatever a trial link reports as undefined, so it cannot go stale.
+par_wait
 runtime_objs=("$out/session.o" "$out/config.o" "$out/screenshot.o" "$out/interop.o" "$out/vram_ledger.o" "$out/log.o" "$out/vkdevice.o"
-              "$out/nr_runtime.o" "$out/nr_native_plan.o" "$out/nr_renodx.o" "$out/nr_wilsjo2.o")
+              "$out/nr_runtime.o" "$out/nr_native_plan.o" "$out/nr_renodx.o" "$out/nr_frame_reuse.o" "$out/nr_wilsjo2.o")
 undefined=$({ "$cxx" -Wl,--no-insert-timestamp -shared -o /dev/null "$out/reshade_addon.o" "${runtime_objs[@]}" \
     "$out"/mh_*.o "${ldflags[@]}" 2>&1 || true; } |
     grep -o "undefined reference to \`_*vk[A-Za-z0-9_@]*'" | sed "s/.*\`//; s/'//" | sort -u)
@@ -232,7 +236,8 @@ lazy=("$out/vulkan_lazy_s.o" "$out/vulkan_lazy_c.o")
 # ---- package ------------------------------------------------------------------
 pkg="$out/package"
 rm -rf -- "$pkg"; mkdir -p -- "$pkg"
-bash linux/build/assemble_product_data.sh "$pkg" ${model:+--model "$model"} ${model:+${small:+--small-model "$small"}}
+bash linux/build/assemble_product_data.sh "$pkg" ${model:+--silver-aardwold-model "$model"} \
+    ${model:+${model_small_fp8:+--small-fp8-model "$model_small_fp8"}}
 # NR_LANG_EXTRA=<dir> (test packages only): its language files (*.txt) into dlssnr-amd/lang and its fonts with their
 # licences (fonts/) into dlssnr-amd/lang/fonts, for a language file's @font = fonts/<file> (as the Windows package)
 if [[ -n "${NR_LANG_EXTRA:-}" ]]; then
@@ -248,6 +253,11 @@ mkdir -p -- "$mt"
 for model_tool in linux/package/model-tools/*; do
     if [[ -f "$model_tool" ]]; then cp -- "$model_tool" "$mt/"; fi
 done
+if [[ "$gpu" == rdna3 ]]; then
+    mkdir -p -- "$pkg/experimental"
+    cp -- linux/data/experimental/dlssnr-small-experimental.delta linux/data/experimental/dlssnr-small-experimental.sha256 "$pkg/experimental/"
+    cp -- linux/build/delta_weights.py "$pkg/experimental/"
+fi
 
 # reshade/: copied into the game folder as-is (ReShade as dxgi.dll).
 rs="$pkg/reshade"
@@ -329,12 +339,12 @@ sed 's/^PreprocessorDefinitions=.*/&,RESHADE_DEPTH_INPUT_IS_REVERSED=0/' "$rs/Re
 # wilsjo2 processing's shaders are in dlssnr-amd\shaders\wilsjo2 for every route, assemble_product_data.sh). The plugin
 # is built with the int4 layers (it adds the device extensions they need itself: no Vulkan layer on this route).
 if [[ "$arch" == x86_64 ]]; then
-    opti_7z=${NR_OPTI_ARCHIVE:-artifacts/ref/downloads/OptiScaler_v10.0.0-pre1_20261030.7z}
-    opti_license=${NR_OPTI_LICENSE:-artifacts/ref/optiscaler-nightly-20261030/LICENSE}
+    opti_7z=${NR_OPTI_ARCHIVE:-artifacts/ref/downloads/OptiScaler_v10.0.0-pre1_20261127_a1e0e193.7z}
+    opti_license=${NR_OPTI_LICENSE:-artifacts/ref/optiscaler-nightly-20261127/LICENSE}
     [[ -f "$opti_7z" && -f "$opti_license" ]] || { echo "missing $opti_7z or $opti_license" >&2; exit 1; }
     if [[ -z "${NR_OPTI_ARCHIVE:-}" ]]; then   # the archive the package was tested with
-        [[ "$(sha256sum -- "$opti_7z" | cut -d' ' -f1)" == db4fe2deae7edd9f6657f5cb223edc694ebdec62b52f15a3a59913f8b656c176 ]] ||
-            { echo "$opti_7z is not the tested OptiScaler nightly-20261030" >&2; exit 1; }
+        [[ "$(sha256sum -- "$opti_7z" | cut -d' ' -f1)" == 272f073566fa2634e2c9827abcc496d5b3f3e9b4575b9520e472f4fda3d575f7 ]] ||
+            { echo "$opti_7z is not the tested OptiScaler nightly-20261127" >&2; exit 1; }
     fi
     command -v 7z >/dev/null || { echo "7z is needed to unpack $opti_7z" >&2; exit 1; }
     rm -rf -- "$pkg/optiscaler"
@@ -343,6 +353,19 @@ if [[ "$arch" == x86_64 ]]; then
     [[ -f "$pkg/optiscaler/release/OptiScaler.dll" && -f "$pkg/optiscaler/release/OptiScaler.ini" &&
        -d "$pkg/optiscaler/release/OptiScaler" ]] || { echo "$opti_7z is not laid out as OptiScaler v10" >&2; exit 1; }
     cp -- "$opti_license" "$pkg/optiscaler/OptiScaler_LICENSE.txt"
+    # Where OptiScaler's source is (GPL-3.0: directions to the corresponding source beside the binaries): the commit and
+    # the release archive fetch_deps.sh takes; an NR_OPTI_ARCHIVE of one's own: the repository only.
+    {
+        echo "OptiScaler (optiscaler/release) is shipped unmodified under the GNU General Public License v3.0 (OptiScaler_LICENSE.txt)."
+        echo "Its source: https://github.com/optiscaler/OptiScaler"
+        if [[ -z "${NR_OPTI_ARCHIVE:-}" ]]; then
+            opti_commit=$(sed -n 's|.*raw\.githubusercontent\.com/optiscaler/OptiScaler/\([0-9a-f]\{40\}\)/LICENSE.*|\1|p' fetch_deps.sh | head -1)
+            opti_url=$(sed -n 's|.*\(https://github\.com/optiscaler/[^ ]*\.7z\).*|\1|p' fetch_deps.sh | head -1)
+            [[ -n "$opti_commit" && -n "$opti_url" ]] || { echo "fetch_deps.sh names no OptiScaler commit / archive" >&2; exit 1; }
+            echo "The source of this build: https://github.com/optiscaler/OptiScaler/tree/$opti_commit"
+            echo "The release archive it was unpacked from: $opti_url"
+        fi
+    } > "$pkg/optiscaler/OptiScaler_SOURCE.txt"
     # stamped with the package's version (its log line and NR Control's title), not the bare commit
     NR_STAMP=$(bash linux/build/version.sh) bash linux/build/build_asi.sh artifacts/optiscaler/asi > /dev/null
     # DittoSR shaders and third-party license notices.
@@ -368,9 +391,10 @@ fi
 # dlssnr-amd.ini, put in place at install (the text the programs write themselves, linux/package/make_ini.py)
 python3 linux/package/make_ini.py linux/src/pe/nr_pe_config.cpp "$pkg/ini" > /dev/null
 
-# int4/: CC_SILVER_AARDWOLD_OPTIMIZED's int4 layers. The int4 build of the programs that differ, dlssnr-amd/int4
-# (network, quantisers, recovery tables, settings, layer), the weights generator and the SHA-256 of what it must make
-# from CC_SILVER_AARDWOLD_OPTIMIZED's weights (linux/data/int4/<arch>/dlssnr-int4.sha256, checked by install.sh).
+# int4/: the int4 layers of CC_SILVER_AARDWOLD_OPTIMIZED and CC_SMALL_FP8_OPTIMIZED. The int4 build of the programs that
+# differ, dlssnr-amd/int4/layer (the Vulkan layer), CC_SILVER_AARDWOLD_OPTIMIZED's levels with int4 layers (network,
+# quantisers, recovery tables, settings), the weights generator and the SHA-256 of what it must make
+# from CC_SILVER_AARDWOLD_OPTIMIZED's weights (linux/data/CC_SILVER_AARDWOLD_OPTIMIZED-balanced/<arch>/CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin.sha256, checked by install.sh).
 # i686: no OptiScaler route, so only the add-on; the layer comes in both widths (build_int4.sh NR_LAYER32).
 if [[ "$arch" == x86_64 || "$arch" == i686 ]]; then
     i4="$pkg/int4"
@@ -379,25 +403,38 @@ if [[ "$arch" == x86_64 || "$arch" == i686 ]]; then
     NR_INT4_LEGACY=0 NR_LAYER32=$layer32 bash linux/build/build_int4.sh "$out/int4/parts" > /dev/null
     mkdir -p -- "$i4/reshade" "$i4/dlssnr-amd"
     cp -- "$out/int4/dlssnr_amd.addon$bits" "$i4/reshade/"
-    cp -r -- "$out/int4/parts/data" "$i4/dlssnr-amd/int4"
-    cp -r -- "$out/int4/parts/data-performance" "$i4/dlssnr-amd/int4-performance"
-    cp -r -- "$out/int4/parts/data-ultra" "$i4/dlssnr-amd/int4-ultra"
+    mkdir -p -- "$i4/dlssnr-amd/int4"
+    cp -r -- "$out/int4/parts/layer" "$i4/dlssnr-amd/int4/layer"
+    for n in CC_SILVER_AARDWOLD_OPTIMIZED-balanced CC_SILVER_AARDWOLD_OPTIMIZED-performance CC_SILVER_AARDWOLD_OPTIMIZED-ultra; do
+        cp -r -- "$out/int4/parts/$n" "$i4/dlssnr-amd/$n"
+    done
+    if [[ "$gpu" != rdna3 ]]; then
+    # CC_SMALL_FP8_OPTIMIZED's int4 layers (Ultra Performance): dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra and the SHA-256
+    # of the weights the generator (--network CC_SMALL_FP8_OPTIMIZED) must make from CC_SMALL_FP8_OPTIMIZED's
+    # (linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/<arch>/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256)
+    cp -r -- "$out/int4/parts/CC_SMALL_FP8_OPTIMIZED-ultra" "$i4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra"
+    cp -- "linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/$NR_GPU_ARCH/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256" "$i4/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256"
+    # ... and of the 1440p-class frames' (--sink, from CC_SMALL_FP8_OPTIMIZED-ultra/vit-sink)
+    cp -- "linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/$NR_GPU_ARCH/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin.sha256" "$i4/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin.sha256"
+    fi
     cp -- "$out/int4/parts/dlssnr-int4-weights" "$i4/"
     cp -- "linux/data/int4/$NR_INT4_DATA/dlssnr-int4.sha256" "$i4/CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin.sha256"
 fi
-# experimental/: what install.sh makes CC_SMALL_FP8_EXPERIMENTAL's weights with - the difference of its fitted weights
-# from the small model's (linux/data/experimental: each changed entry XOR the small model's, so it holds none of
-# NVIDIA's weights), the program that applies it, and the SHA-256 of the result. Its shaders are in
-# dlssnr-amd/experimental/.
-mkdir -p -- "$pkg/experimental"
-cp -- linux/data/experimental/dlssnr-small-experimental.delta "$pkg/experimental/"
-cp -- linux/build/experimental_weights.py "$pkg/experimental/"
-cp -- linux/data/experimental/dlssnr-small-experimental.sha256 "$pkg/experimental/CC_SMALL_FP8_EXPERIMENTAL.bin.sha256"
-# optimized/: the same for CC_SILVER_AARDWOLD_OPTIMIZED, from the 310.8 model's weights (linux/data/optimized). Its shaders
-# are in dlssnr-amd/optimized/; its int4 layers' weights are made from the result (int4/ above).
-mkdir -p -- "$pkg/optimized"
-cp -- linux/data/optimized/dlssnr-optimized.delta linux/build/experimental_weights.py "$pkg/optimized/"
-cp -- linux/data/optimized/dlssnr-optimized.sha256 "$pkg/optimized/CC_SILVER_AARDWOLD_OPTIMIZED.bin.sha256"
+# CC_SMALL_FP8_OPTIMIZED/: what install.sh makes CC_SMALL_FP8_OPTIMIZED's weights with - the difference of its fitted
+# weights from CC_SMALL_FP8's (linux/data/CC_SMALL_FP8_OPTIMIZED: each changed entry XOR CC_SMALL_FP8's, so it holds none
+# of NVIDIA's weights; Performance's own entries added as "performance/<name>"), the program that applies it, and the
+# SHA-256 of the result. Its shaders are in dlssnr-amd/CC_SMALL_FP8_OPTIMIZED/ (Quality) and
+# dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-performance/.
+mkdir -p -- "$pkg/CC_SMALL_FP8_OPTIMIZED"
+cp -- linux/data/CC_SMALL_FP8_OPTIMIZED/CC_SMALL_FP8_OPTIMIZED.delta linux/data/CC_SMALL_FP8_OPTIMIZED/CC_SMALL_FP8_OPTIMIZED.bin.sha256 \
+    linux/build/delta_weights.py "$pkg/CC_SMALL_FP8_OPTIMIZED/"
+# CC_SILVER_AARDWOLD_OPTIMIZED/: the same for CC_SILVER_AARDWOLD_OPTIMIZED, from CC_SILVER_AARDWOLD's weights
+# (linux/data/CC_SILVER_AARDWOLD_OPTIMIZED). Its shaders are in dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED/; its int4 layers'
+# weights are made from the result (int4/ above).
+mkdir -p -- "$pkg/CC_SILVER_AARDWOLD_OPTIMIZED"
+cp -- linux/data/CC_SILVER_AARDWOLD_OPTIMIZED/CC_SILVER_AARDWOLD_OPTIMIZED.delta \
+    linux/data/CC_SILVER_AARDWOLD_OPTIMIZED/CC_SILVER_AARDWOLD_OPTIMIZED.bin.sha256 linux/build/delta_weights.py \
+    "$pkg/CC_SILVER_AARDWOLD_OPTIMIZED/"
 cp -- linux/package/install.sh linux/package/README.txt linux/package/lumenite.py "$pkg/"
 cp -- LICENSE "$pkg/DLSSNR-AMD-LICENSE.txt"
 if [[ "$gpu" == rdna3 ]]; then
@@ -433,7 +470,7 @@ tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owne
     gzip -n > "$out/$archive"
 # The finished package goes beside the installer sources in linux/package/ (not in git).
 mv -f -- "$out/$archive" "linux/package/$archive"   # one copy only; package-build/ is scratch
-if [[ -z "$model" && -z "$small" ]]; then
+if [[ -z "$model" && -z "$model_small_fp8" ]]; then
     python3 linux/build/check_package.py "linux/package/$archive"
 fi
 du -sh -- "$pkg"

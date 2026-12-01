@@ -3,6 +3,7 @@
 #include "nr_renodx.hpp"
 #include "nr_dittosr_phase.hpp"
 #include "nr_log.hpp"
+#include "nrvk.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -23,6 +24,7 @@ static bool ditto_ran = false;
 static void log_sink(const char* s) { puts(s); ditto_ran |= std::strstr(s, "[nr] Ditto Relight 0.5.4: neural") != nullptr; }
 struct Test {
     nr::HostDevice host;
+    bool owns_device=true;
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     VkPhysicalDeviceMemoryProperties mem{};
@@ -33,7 +35,11 @@ struct Test {
             if ((bits&(1u<<i)) && (mem.memoryTypes[i].propertyFlags&want)==want) return i;
         throw std::runtime_error("No memory type");
     }
-    Test() {
+    explicit Test(bool enable_pipeline_robustness=false, nrvk::Context* external=nullptr) {
+        if(external) {
+            owns_device=false;host.instance=external->instance;host.physical=external->physical;
+            host.device=external->device;host.queue=external->queue;host.queue_family=external->family;
+        } else {
         VkApplicationInfo a{VK_STRUCTURE_TYPE_APPLICATION_INFO}; a.apiVersion=VK_API_VERSION_1_3;
         VkInstanceCreateInfo i{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; i.pApplicationInfo=&a;
         ck(vkCreateInstance(&i,nullptr,&host.instance));
@@ -52,14 +58,22 @@ struct Test {
         VkDeviceCreateInfo d{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; d.queueCreateInfoCount=1; d.pQueueCreateInfos=&qi; d.pEnabledFeatures=&features;
         VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};f2.pNext=&f12;f12.pNext=&f13;
+        VkPhysicalDevicePipelineRobustnessFeaturesEXT robustness{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};f2.pNext=&f12;f12.pNext=&f13;f13.pNext=&robustness;
         vkGetPhysicalDeviceFeatures2(host.physical,&f2);
         // Slang's f32tof16 packing in Relight declares Float16; production NR already needs it.
         VkPhysicalDeviceVulkan12Features enabled12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
         enabled12.shaderFloat16=f12.shaderFloat16;
         VkPhysicalDeviceVulkan13Features enabled13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         enabled13.subgroupSizeControl=f13.subgroupSizeControl;enabled12.pNext=&enabled13;d.pNext=&enabled12;
+        VkPhysicalDevicePipelineRobustnessFeaturesEXT enabled_robustness{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT};
+        const char* robustness_extension=VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME;
+        if(enable_pipeline_robustness && robustness.pipelineRobustness) {
+            enabled_robustness.pipelineRobustness=VK_TRUE;enabled13.pNext=&enabled_robustness;
+            d.enabledExtensionCount=1;d.ppEnabledExtensionNames=&robustness_extension;
+        }
         ck(vkCreateDevice(host.physical,&d,nullptr,&host.device)); vkGetDeviceQueue(host.device,host.queue_family,0,&host.queue);
+        }
         vkGetPhysicalDeviceMemoryProperties(host.physical,&mem);
         VkCommandPoolCreateInfo p{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; p.queueFamilyIndex=host.queue_family; p.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         ck(vkCreateCommandPool(host.device,&p,nullptr,&pool));
@@ -69,7 +83,8 @@ struct Test {
     ~Test() {
         vkDeviceWaitIdle(host.device);
         for (auto im:images) { vkDestroyImage(host.device,im.im,nullptr); vkFreeMemory(host.device,im.mem,nullptr); }
-        vkDestroyCommandPool(host.device,pool,nullptr); vkDestroyDevice(host.device,nullptr); vkDestroyInstance(host.instance,nullptr);
+        vkDestroyCommandPool(host.device,pool,nullptr);
+        if(owns_device) { vkDestroyDevice(host.device,nullptr); vkDestroyInstance(host.instance,nullptr); }
     }
     void begin() { ck(vkResetCommandBuffer(cmd,0)); VkCommandBufferBeginInfo b{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; ck(vkBeginCommandBuffer(cmd,&b)); }
     void end() { ck(vkEndCommandBuffer(cmd)); VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount=1; s.pCommandBuffers=&cmd; ck(vkQueueSubmit(host.queue,1,&s,VK_NULL_HANDLE)); ck(vkQueueWaitIdle(host.queue)); }

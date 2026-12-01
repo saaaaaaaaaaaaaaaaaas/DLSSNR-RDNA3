@@ -1,7 +1,7 @@
-// The layer table of the small network (76 layers: shapes, types, kernels), generated once from the
+// The layer table of CC_SMALL_FP8 (76 layers: shapes, types, kernels), generated once from the
 // frame plan and the layer descriptor of nvngx_dlssnr 310.9.16's default model. Structure only - no weights.
-static constexpr const char* model_fingerprint_small = "b584f69e44ee85908f5c383600596e7e3636c8f1d66e7ea3a0b9177a4462ed4c";
-static const Record records_small[] = {
+static constexpr const char* model_fingerprint_small_fp8 = "b584f69e44ee85908f5c383600596e7e3636c8f1d66e7ea3a0b9177a4462ed4c";
+static const Record records_small_fp8[] = {
     {"0 0 1 1920 1080 2073600 135 240 1 3 0 3 32 0 0 -1 -1 CCTinlayoutFusedPreBlockSwin1H cc_tinlayout_fused_pre_block_swin_1h_32_1_ds_fp8", Kind::Pre, -1, false, 0, 0},
     {"1 0 2 960 540 522240 68 120 1 32 1 32 32 0 1 0 -1 CCTinlayoutFusedSwin1H cc_tinlayout_fused_swin_1h_32_1_inpview_fp8", Kind::Plain, -1, false, 0, 0},
     {"2 0 2 960 540 522240 68 120 1 32 1 32 64 1 1 1 -1 CCTinlayoutFusedSwin1H cc_tinlayout_fused_swin_1h_32_1_ds_fp8", Kind::Down, -1, false, -1, -1},

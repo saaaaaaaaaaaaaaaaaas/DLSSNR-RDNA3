@@ -16,7 +16,7 @@ def main():
         ap.error('package must be inside this worktree')
     for directory in NETWORKS:
         if (package / directory / 'gpu-profile.txt').read_text().strip() != 'z1-extreme-turbo':
-            ap.error('all six networks must already use the Turbo profile')
+            ap.error('all network variants must already use the Turbo profile')
     source = package / NETWORKS[0] / 'runtime'
     check_residual_shader((source / 'runtime_seamless.spv').read_bytes(), str(source))
     # The runtime normally resolves adapters from the base network. Also ship
@@ -26,7 +26,7 @@ def main():
         shutil.copytree(source, package / directory / 'runtime', dirs_exist_ok=True)
     for name in ('RESIDUAL-STABILITY.md', 'RESIDUAL-STABILITY-VALIDATION.json'):
         shutil.copy2(ROOT / 'docs' / name, package / name)
-    print('Finalized Turbo package: six matching adapter folders and stability documentation')
+    print('Finalized Turbo package: matching adapter folders and stability documentation')
 
 
 if __name__ == '__main__':

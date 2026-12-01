@@ -45,3 +45,33 @@ reconciliation; an unreviewed merge or wholesale replacement is unsafe.
   synchronization validation at 25%, 33% and 50% model scale, Lighting on and
   off, and separate controls, cut, static and moving scenes. Local logs and
   image outputs are under `build/port-010/baseline-motion*`.
+
+## Port checks
+
+- The post-port full and small model frame outputs at 1080p, 1440p and 4K match
+  this machine's pre-port outputs byte for byte; both original strict golden
+  checks still report the same pre-existing FAIL. Layer hashes remain exact.
+- Baseline and post-port procedural Motion output buffers matched byte for
+  byte in all 42 saved buffers with synchronization validation.
+- Frame reuse with moving guides and a real Small or optimized Small
+  Performance network ran 12 frames and six split network evaluations per
+  run, including a reset, with Vulkan synchronization validation clean. This
+  standalone fixture is not a game presentation or FG compatibility test.
+- Actual 640x360 Motion with temporal interval 2 and Lighting off: regular and
+  Fast Interleaved small-model outputs matched the prior package byte for byte;
+  the legacy experimental model also matched its prior output in all 24 frames.
+- The original custom small-model importer has passed its 10 local unit tests.
+- Local disposable installer tests passed for OptiScaler plugin coexistence,
+  original-file backup, reinstall, interrupted uninstall, legacy and optimized
+  Small weights, and a package with no Small Ultra shaders.
+- Upstream delayed frame reuse passed validation for static and moving guides,
+  a cut, two-frame presentation delay, and a real Small NR model: 12 inputs,
+  six network evaluations, 426 network dispatches. This is a Vulkan fixture,
+  not a game or frame-generation qualification.
+- Silver INT4 weights generated from the locally owned model matched upstream's
+  SHA-256; Silver shaders retain the previous RDNA3 overlays.
+- CC_SMALL_FP8_OPTIMIZED Quality and RDNA3-adapted Performance ran the real
+  model on a 24-frame Motion fixture. Performance deliberately uses full ViT
+  attention, not upstream's 4K key/value pooling or ViT-tail shortcut; Ultra
+  remains disabled pending an RDNA3 ViT int4 port. This is not feature parity
+  for those optimizations, nor a claim of game or FPS qualification.

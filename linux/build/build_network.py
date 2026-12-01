@@ -2,24 +2,29 @@
 """Build the Linux network for one GPU architecture from linux/shaders/<arch>/pipelines.json.
 
     build_network.py <arch> [--int4 | --performance | --ultra | --optimized | --experimental] [--profile PROFILE] [--out DIR] [--check DIR]
+    build_network.py <arch> [--network NAME] [--out DIR] [--check DIR]
 
-Writes (default build/linux/<arch>/network, with --int4 build/linux/<arch>/network-int4, with --performance
-build/linux/<arch>/network-performance, with --optimized
-build/linux/<arch>/network-optimized, with --experimental build/linux/<arch>/network-experimental):
+Writes (default build/linux/<arch>/network, with --network build/linux/<arch>/network-NAME):
     g_<name>.spv + the four marker files   the network, what --spv-dir points at
     runtime/                                 the arch-neutral passes (linux/shaders/passes)
     g_<name>_grade.spv                      style_grade: the post block with the Natural/Cinematic grade
+    g_<name>_grade_accel.spv                the same grade in closed form ([Network] Style Grade Acceleration)
     temporal/                                the temporal variants (+ their _grade twins) and the motion estimator
 
 The host must be compiled with the same constants: linux/build/arch/<arch>.sh.
---optimized: CC_SILVER_AARDWOLD_OPTIMIZED (pipelines.json with pipelines-optimized.json applied; the same host).
---int4: CC_SILVER_AARDWOLD_OPTIMIZED with its int4 layers (pipelines.json with pipelines-int4.json applied; the host
-built with NR_INT4=1); also the host's g_<name>.spv.iu4 markers and hs-pipelines.txt (the pipelines built with the
-hard-swish, for the host's guard).
---performance / --ultra: CC_SILVER_AARDWOLD_OPTIMIZED at Optimized layers Performance / Ultra Performance
-(pipelines-performance.json / pipelines-ultra.json; as --int4; out network-performance / network-ultra).
---experimental: CC_SMALL_FP8_EXPERIMENTAL (pipelines.json with pipelines-experimental.json applied; the same host).
-Each of the three: the network and temporal/ (the runtime passes are the default network's), fixed-attention.txt (the
+Without --network: the network of CC_SMALL_FP8 and CC_SILVER_AARDWOLD. --network NAME: pipelines.json with
+pipelines-NAME.json applied, NAME one of
+CC_SILVER_AARDWOLD_OPTIMIZED: CC_SILVER_AARDWOLD_OPTIMIZED at Optimized layers Quality (the same host).
+CC_SILVER_AARDWOLD_OPTIMIZED-balanced: at Balanced, with its int4 layers (the host built with NR_INT4=1); also the
+host's g_<name>.spv.iu4 markers and hs-pipelines.txt (the pipelines built with the hard-swish, for the host's guard).
+CC_SILVER_AARDWOLD_OPTIMIZED-performance / CC_SILVER_AARDWOLD_OPTIMIZED-ultra: at Performance / Ultra Performance (as
+-balanced).
+CC_SMALL_FP8_OPTIMIZED: CC_SMALL_FP8_OPTIMIZED at Optimized layers Quality (the same host).
+CC_SMALL_FP8_OPTIMIZED-performance: at Performance: its "new" pipelines may name a source of their own, and its
+"markers" are written too (vit-kv-pool.txt: the ViT heads whose keys and values are pooled, read by the host).
+CC_SMALL_FP8_OPTIMIZED-ultra: at Ultra Performance: Performance plus the ViT's int4 layers, with the g_<name>.spv.iu4
+markers but no hs-pipelines.txt (Performance's weights carry the hard-swish scale already).
+Each of them: the network and temporal/ (the runtime passes are the default network's), fixed-attention.txt (the
 pipelines whose fixed probability tables the host writes), and when the overlay says so const-heads.txt (the host
 proves and marks the constant C=512 attention heads, NR_CONSTH) and block-routes.txt (blocks whose layers run on a
 pipeline of their own: "<suffix> <kernel>... : <block>...", from the overlay's "routes").
@@ -38,6 +43,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[2]
@@ -72,8 +78,37 @@ def profile_changes(arch, name, seen=()):
         changes[kernel] = [d for d in changes.get(kernel, []) if d.split('=')[0] not in keys] + defines
     return changes
 
+# --network: CC_SILVER_AARDWOLD_OPTIMIZED's levels, then CC_SMALL_FP8_OPTIMIZED's (pipelines-<name>.json each)
+NETWORKS = ['CC_SILVER_AARDWOLD_OPTIMIZED', 'CC_SILVER_AARDWOLD_OPTIMIZED-balanced', 'CC_SILVER_AARDWOLD_OPTIMIZED-performance',
+            'CC_SILVER_AARDWOLD_OPTIMIZED-ultra', 'CC_SMALL_FP8_OPTIMIZED', 'CC_SMALL_FP8_OPTIMIZED-performance',
+            'CC_SMALL_FP8_OPTIMIZED-ultra']
+SILVER_AARDWOLD_INT4 = NETWORKS[1:4]   # with int4 layers: the iu4 markers and hs-pipelines.txt
 
-def glslang(arch, src, defines, out):
+# Every glslang run of this build is queued (glslang) and run at the end (run_queued), NR_SHADER_JOBS at a time - by
+# default the CPUs shared with the steps linux/build/parallel.sh runs beside this one (CPUs / its NR_JOBS); each run
+# writes a file of its own, so the outputs do not depend on the order. A failure stops the build with that compiler's
+# messages (the first failure in queue order).
+_queue = []
+
+
+def _jobs():
+    if os.environ.get('NR_SHADER_JOBS'):
+        return max(1, int(os.environ['NR_SHADER_JOBS']))
+    return max(1, (os.cpu_count() or 1) // max(1, int(os.environ.get('NR_JOBS') or 1)))
+
+
+def run_queued():
+    work, _queue[:] = list(_queue), []
+    with ThreadPoolExecutor(_jobs()) as pool:
+        for f in [pool.submit(_compile, *a, **k) for a, k in work]:
+            f.result()
+
+
+def glslang(*a, **k):
+    _queue.append((a, k))
+
+
+def _compile(arch, src, defines, out):
     cmd = [str(R / 'toolchain/glslang/bin/glslang'), '-V', '--target-env', 'vulkan1.3',
            '-I' + str(R / 'linux/shaders' / arch / 'include'), '-I' + str(R / 'linux/shaders/passes/include')]
     cmd += ['-D' + d for d in defines] + [str(src), '-o', str(out)]
@@ -94,6 +129,7 @@ def main():
     ap.add_argument('--profile', choices=PROFILES,
                     default=os.environ.get('NR_SHADER_PROFILE', 'generic'),
                     help='shader tuning; NR_SHADER_PROFILE propagates it through package builds')
+    ap.add_argument('--network', choices=NETWORKS)
     ap.add_argument('--out', type=Path)
     ap.add_argument('--check', type=Path)
     a = ap.parse_args()
@@ -104,10 +140,19 @@ def main():
     if a.profile != 'generic' and a.legacy_int4:
         ap.error('legacy INT4 keeps the generic profile')
     table = json.loads((R / 'linux/shaders' / a.arch / 'pipelines.json').read_text())
-    if a.legacy_int4 + a.int4 + a.performance + a.ultra + a.optimized + a.experimental > 1:
-        sys.exit('one of --int4, --performance, --ultra, --optimized, --experimental')
+    if a.legacy_int4 + a.int4 + a.performance + a.ultra + a.optimized + a.experimental + bool(a.network) > 1:
+        sys.exit('choose at most one network overlay')
     overlay = ('int4-legacy' if a.legacy_int4 else 'int4' if a.int4 else 'performance' if a.performance else 'ultra' if a.ultra else 'optimized' if a.optimized
-               else 'experimental' if a.experimental else '')
+               else 'experimental' if a.experimental else a.network or '')
+    # RDNA3's fitted silver overlays preserve its validated gfx11 kernels and routes.
+    # Small Ultra requires a separate gfx11 ViT int4 port.
+    if a.arch == 'rdna3' and a.network:
+        if a.network == 'CC_SMALL_FP8_OPTIMIZED-ultra':
+            ap.error('CC_SMALL_FP8_OPTIMIZED Ultra is not implemented for RDNA3')
+        overlay = {'CC_SILVER_AARDWOLD_OPTIMIZED': 'optimized',
+                   'CC_SILVER_AARDWOLD_OPTIMIZED-balanced': 'int4',
+                   'CC_SILVER_AARDWOLD_OPTIMIZED-performance': 'performance',
+                   'CC_SILVER_AARDWOLD_OPTIMIZED-ultra': 'ultra'}.get(a.network, overlay)
     if overlay:
         i4 = json.loads((R / 'linux/shaders' / a.arch / f'pipelines-{overlay}.json').read_text())
         default = table['pipelines']
@@ -115,7 +160,10 @@ def main():
             return dict(e, defines=[x for x in e['defines'] if x not in c.get('remove', [])] + c.get('add', []))
         assert not set(i4['change']) - set(default), 'pipelines-%s.json changes unknown pipelines' % overlay
         table['pipelines'] = {k: derive(e, i4['change'].get(k, {})) for k, e in default.items()}
-        table['pipelines'].update({k: derive(default[c['base']], c) for k, c in i4['new'].items()})
+        # a new pipeline: a base pipeline's source and defines plus "add", or a source of its own with its own defines
+        table['pipelines'].update({k: dict(source=c['source'], defines=list(c['defines'])) if 'source' in c
+                                   else derive(default[c['base']], c) for k, c in i4['new'].items()})
+        table['markers'].update(i4.get('markers', {}))
     if a.profile != 'generic':
         apply_profile(table, profile_changes(a.arch, a.profile))
     suffix = '' if a.profile == 'generic' else '-' + a.profile
@@ -141,21 +189,26 @@ def main():
         base = pipelines[v['base']]
         glslang(a.arch, R / 'linux/shaders' / a.arch / base['source'], base['defines'] + v['add'],
                 out / 'temporal' / f'{name}.spv')
-    # RDNA3's network has no Style grade pipelines: the runtime runs the plain post block without them
+    # RDNA3 omits Style grade; acceleration exists only where the manifest provides it.
     grade = table.get('style_grade', {'pipelines': [], 'variants': [], 'add': []})
-    for name in grade['pipelines']:
-        e = pipelines[name]
-        glslang(a.arch, R / 'linux/shaders' / a.arch / e['source'], e['defines'] + grade['add'], out / f'g_{name}_grade.spv')
-    for name in grade['variants']:
-        base = pipelines[table['variants'][name]['base']]
-        glslang(a.arch, R / 'linux/shaders' / a.arch / base['source'],
-                base['defines'] + table['variants'][name]['add'] + grade['add'], out / 'temporal' / f'{name}_grade.spv')
+    grades = [('_grade', grade['add'])]
+    if 'accel_add' in grade:
+        grades.append(('_grade_accel', grade['accel_add']))
+    for suffix, add in grades:
+        for name in grade['pipelines']:
+            e = pipelines[name]
+            glslang(a.arch, R / 'linux/shaders' / a.arch / e['source'], e['defines'] + add, out / f'g_{name}{suffix}.spv')
+        for name in grade['variants']:
+            base = pipelines[table['variants'][name]['base']]
+            glslang(a.arch, R / 'linux/shaders' / a.arch / base['source'],
+                    base['defines'] + table['variants'][name]['add'] + add, out / 'temporal' / f'{name}{suffix}.spv')
     for k in MOTION:
         glslang(a.arch, R / 'linux/shaders/passes' / f'{k}.comp', [], out / 'temporal' / f'{k}.spv')
     shutil.copy2(out / 'shader-constants.txt', out / 'temporal' / 'shader-constants.txt')
-    if a.legacy_int4 or a.int4 or a.performance or a.ultra:
+    if a.legacy_int4 or a.int4 or a.performance or a.ultra or a.network in SILVER_AARDWOLD_INT4 or overlay == 'CC_SMALL_FP8_OPTIMIZED-ultra':
         for name in i4['iu4']:
             (out / f'g_{name}.spv.iu4').write_text('0\n')
+    if a.int4 or a.performance or a.ultra or a.network in SILVER_AARDWOLD_INT4:
         hs = sorted(k for k, e in pipelines.items() if 'NR_ACT_HS=2' in e['defines'])
         (out / 'hs-pipelines.txt').write_text('\n'.join(hs) + '\n')
     if overlay:
@@ -179,6 +232,7 @@ def main():
         runtime = [k for k in RUNTIME if not k.startswith('runtime_reuse_')] + ['runtime_seamless'] if a.arch == 'rdna3' else RUNTIME
         for k in runtime:
             glslang(a.arch, R / 'linux/shaders/passes' / f'{k}.comp', [], out / 'runtime' / f'{k}.spv')
+    run_queued()
     print(f'{out}: {len(pipelines) + len(grade["pipelines"])} network pipelines, '
           f'{len(table["variants"]) + len(grade["variants"]) + len(MOTION)} temporal, '
           f'{0 if overlay else len(runtime)} runtime')

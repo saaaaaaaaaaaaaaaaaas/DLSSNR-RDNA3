@@ -44,7 +44,7 @@ def digest(data):
 
 def schema():
     """Derive sizes from the same region maps that the runtime's unpackers use."""
-    graph = json.loads((HERE / "descriptor-small.json").read_text())
+    graph = json.loads((HERE / "descriptor-CC_SMALL_FP8.json").read_text())
     raw, packed, matrices, floats = {}, {}, {}, {}
 
     def add(folder, base, name, size, kind):
@@ -103,7 +103,7 @@ def schema():
             packed[key] = raw[base]
             matrices[key] = source_matrices
     raw["block30.layer0.blend_scale"] = 2
-    names = [line.strip() for line in (HERE / "model-files-small.txt").read_text().splitlines()
+    names = [line.strip() for line in (HERE / "model-files-CC_SMALL_FP8.txt").read_text().splitlines()
              if line.strip() and not line.startswith("#")]
     return raw, {n: packed[n] for n in names}, {n: matrices[n] for n in names if n in matrices}, {
         n: fmt for n, fmt in floats.items() if n in names}
@@ -223,14 +223,14 @@ def unpack_resource(source, destination, stage, raw_sizes):
             # Names have already been checked against the descriptor's exact set.
             (work / "inventory/weights" / (r["name"] + ".bin")).write_bytes(
                 data[r["payload_offset"]:r["payload_offset"] + r["payload_size"]])
-        shutil.copyfile(HERE / "descriptor-small.json", work / "graph/descriptor.json")
+        shutil.copyfile(HERE / "descriptor-CC_SMALL_FP8.json", work / "graph/descriptor.json")
         commands = [
             ["unpack_swin_family.py", "--artifacts", work, "--output", work / "unpacked", "--max-c", "256"],
             ["unpack_splitswin.py", "--artifacts", work, "--output", work / "unpacked-splitswin"],
             ["unpack_vit.py", "--artifacts", work, "--output", work / "unpacked-vit"],
             ["unpack_preblock.py", work / "inventory/weights/block0.layer0.layer.bin", work / "unpacked-preblock"],
             ["unpack_postblock.py", work / "inventory/weights/block30.layer0.layer.bin", work / "unpacked-postblock"],
-            ["pack_model.py", "--root", work, "--list", HERE / "model-files-small.txt", "--out", destination],
+            ["pack_model.py", "--root", work, "--list", HERE / "model-files-CC_SMALL_FP8.txt", "--out", destination],
         ]
         (stage / "logs").mkdir()
         for script, *args in commands:

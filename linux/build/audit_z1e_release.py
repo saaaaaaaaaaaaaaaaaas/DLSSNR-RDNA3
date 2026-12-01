@@ -14,9 +14,12 @@ import check_package
 
 ROOT = Path(__file__).resolve().parents[2]
 NETWORKS = (
-    'dlssnr-amd/shaders', 'dlssnr-amd/experimental/shaders',
-    'dlssnr-amd/optimized/shaders', 'int4/dlssnr-amd/int4/shaders',
-    'int4/dlssnr-amd/int4-performance/shaders', 'int4/dlssnr-amd/int4-ultra/shaders',
+    'dlssnr-amd/shaders', 'dlssnr-amd/experimental/shaders', 'dlssnr-amd/CC_SMALL_FP8_OPTIMIZED/shaders',
+    'dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-performance/shaders',
+    'dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED/shaders',
+    'int4/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-balanced/shaders',
+    'int4/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-performance/shaders',
+    'int4/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders',
 )
 CONSUMERS = ('reshade/dlssnr_amd.addon64', 'int4/reshade/dlssnr_amd.addon64',
              'optiscaler/asi/dlssnr-amd.asi')
@@ -111,12 +114,12 @@ def main():
                 check_neural_reconstruction_shader(data, name)
     expected = {directory + '/gpu-profile.txt' for directory in NETWORKS}
     if set(markers) != expected or set(markers.values()) != {'z1-extreme-turbo'}:
-        raise ValueError('all six networks must select the Turbo profile')
+        raise ValueError('all networks must select the Turbo profile')
     if any('/runtime/runtime_reuse_' in name and name.endswith('.spv') for name in hashes):
         raise ValueError('legacy reuse shaders in RDNA3 release')
     residual_names = {directory + '/runtime/runtime_seamless.spv' for directory in NETWORKS}
     if not residual_names.issubset(hashes) or len({hashes[name] for name in residual_names}) != 1:
-        raise ValueError('all six networks require the same residual lighting shader')
+        raise ValueError('all networks require the same residual lighting shader')
     if len(binaries) != 3 or len(ini) != 3:
         raise ValueError('missing runtime consumers or installer INIs')
     neural_shader = 'dlssnr-amd/shaders/renodx/renodx_ditto_residual.spv'

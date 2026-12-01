@@ -8,6 +8,6 @@ int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const bool small = argc > 3 && std::string(argv[3]) == "small";
     std::fputs(nr::make_native_plan(uint32_t(atoi(argv[1])), uint32_t(atoi(argv[2])),
-                                    small ? nr::NetworkModel::Small : nr::NetworkModel::Original).text.c_str(), stdout);
+                                    small ? nr::NetworkModel::SmallFp8 : nr::NetworkModel::SilverAardwold).text.c_str(), stdout);
     return 0;
 }

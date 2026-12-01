@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""CC_SMALL_FP8_EXPERIMENTAL's weights: the small model's pack (CC_SMALL_FP8.bin, pack_model.py) with some of its
-entries replaced by the fitted ones (same names, same sizes). The package carries only the difference, each changed
-entry XOR the small model's, so the weights are made at install from the model the user's DLL holds.
+"""The weights of CC_SMALL_FP8_OPTIMIZED and CC_SILVER_AARDWOLD_OPTIMIZED: the pack of the network they come from
+(CC_SMALL_FP8.bin, CC_SILVER_AARDWOLD.bin; pack_model.py) with some of its entries replaced by the fitted ones (same
+names, same sizes). The package carries only the difference, each changed entry XOR the original's, so the weights are
+made at install from the model the user's DLL holds.
 
-    experimental_weights.py delta --small DIR --fitted DIR --list LIST --out FILE
-        (package build) the difference of every file under --fitted from the same file under --small
-    experimental_weights.py apply SMALL_PACK DELTA OUT
-        (install) the small model's pack with the difference applied, written to OUT
+    delta_weights.py delta --base DIR --fitted DIR --list LIST --out FILE
+        (package build) the difference of every file under --fitted from the same file under --base
+    delta_weights.py apply BASE_PACK DELTA OUT
+        (install) the base pack with the difference applied, written to OUT
 
 Difference file (little-endian): b"NRXDIFF1", u32 count, then per entry u32 name length, name (UTF-8, as in the
-pack), u64 size, the bytes (fitted XOR small).
+pack), u64 size, the bytes (fitted XOR base).
 An entry the pack does not have is ADDED (CC_SILVER_AARDWOLD_OPTIMIZED's levels in one pack: "performance/<name>" =
 the Performance levels' own copy of <name>): its bytes XOR the pack's entry named by the rest after the first "/", as
 the pack was before this difference. The result then has the added entries after the pack's own (index and data;
@@ -28,7 +29,7 @@ def xor(a, b):
 
 def delta(args):
     opts = dict(zip(args[::2], args[1::2]))
-    small, fitted, out = Path(opts["--small"]), Path(opts["--fitted"]), Path(opts["--out"])
+    base, fitted, out = Path(opts["--base"]), Path(opts["--fitted"]), Path(opts["--out"])
     names = [l.strip() for l in Path(opts["--list"]).read_text().splitlines() if l.strip() and not l.startswith("#")]
     changed = sorted(str(p.relative_to(fitted)) for p in fitted.rglob("*") if p.is_file() and not p.is_symlink())
     if not changed:
@@ -37,9 +38,9 @@ def delta(args):
     for n in changed:
         if n not in names:
             sys.exit(f"{n} is not in {opts['--list']}")
-        a, b = (fitted / n).read_bytes(), (small / n).read_bytes()
+        a, b = (fitted / n).read_bytes(), (base / n).read_bytes()
         if len(a) != len(b):
-            sys.exit(f"{n}: {len(a)} bytes, the small model's {len(b)}")
+            sys.exit(f"{n}: {len(a)} bytes, the base's {len(b)}")
         body += struct.pack("<I", len(n.encode())) + n.encode() + struct.pack("<Q", len(a)) + xor(a, b)
     out.write_bytes(body)
     print(f"{out}: {len(changed)} entries, {len(body) / 2**20:.1f} MiB")

@@ -32,6 +32,15 @@ int main() {
         }
         assert(found);
     }
+    const char* added_names[]={"NRFrameReuse","NRFastInterleavedDepthDisocclusion","NRPreHistory","NRPostHistory"};
+    void* added_fields[]={&c.values.frame_reuse,&c.values.fast_interleaved_depth_disocclusion,&c.values.pre_history,&c.values.post_history};
+    for (int k=0;k<4;k++) {
+        bool found=false;
+        for (int i=0;i<renodx_keys::kCount;i++) if (!std::strcmp(renodx_keys::kKeys[i].name,added_names[k])) {
+            assert(pe::renodx_field(c,i)==added_fields[k]);found=true;
+        }
+        assert(found);
+    }
     assert(pe::parse_renodx_key(c,"nrreconstructionlight","1.50"));
     assert(pe::parse_renodx_key(c,"nrreconstructiondetail","1.75"));
     assert(pe::parse_renodx_key(c,"nrdittosharpness","0.25"));

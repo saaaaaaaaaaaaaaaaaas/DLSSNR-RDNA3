@@ -10,7 +10,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] if Path(__file__).parent.name == 'build' and Path(__file__).parent.parent.name == 'linux' else Path.cwd()
 PROPRIETARY = {json.loads(p.read_text())['dll_sha256'] for p in (ROOT / 'linux/package/model-tools').glob('descriptor*.json')}
-CALIBRATION = re.compile(r'(?:^|/)int4(?:-(?:performance|ultra))?/(?:swin|vit)/[^/]+\.bin$')
+CALIBRATION = re.compile(
+    r'(?:^|/)(?:int4(?:-(?:performance|ultra))?|'
+    r'CC_SILVER_AARDWOLD_OPTIMIZED-(?:balanced|performance|ultra)|'
+    r'CC_SMALL_FP8_OPTIMIZED-ultra)/(?:swin|vit|vit-sink)/[^/]+\.bin$'
+)
 MODEL = re.compile(r'(?i)(?:CC_.*|dlssnr(?:-small|-int4|-small-experimental|-optimized)?)\.bin$')
 
 

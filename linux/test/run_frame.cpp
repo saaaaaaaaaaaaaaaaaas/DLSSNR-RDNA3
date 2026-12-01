@@ -78,7 +78,7 @@ int main(int argc, char** argv) try {
     temporal.enable = engine;
     temporal.shaders = std::string(argv[1]) + "/dlssnr-amd/shaders/temporal";
     nr::Runtime runtime(host, config, nr::ControlMaskConfig{}, temporal);
-    printf("network_selected %d experimental %d optimized %d", int(runtime.network()), runtime.experimental(), runtime.optimized());
+    printf("network_selected %d experimental %d optimized %d", int(runtime.network()), runtime.small_fp8_optimized(), runtime.silver_aardwold_optimized());
 #if NR_INT4
     printf(" layers %d int4 %d", runtime.layers(), runtime.int4());
 #endif

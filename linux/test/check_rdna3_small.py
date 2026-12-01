@@ -59,7 +59,7 @@ def run_frame(name, in_path, out_path, timed=0):
     if timed:
         cmd.append(str(timed))
     out = run(cmd)
-    if "small model" not in out:
+    if "network_selected 1 experimental 0 optimized 0" not in out:
         sys.exit("the runtime did not pick the small model:\n" + out)
     import re
     m = re.search(r"frame_ms ([0-9.]+)", out)

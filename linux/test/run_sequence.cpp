@@ -69,6 +69,7 @@ int main(int argc, char** argv) try {
     host.queue = ctx.queue; host.queue_family = ctx.family;
     nr::RuntimeConfig config;
     config.root = argv[1]; config.width = nr_width; config.height = nr_height;
+    if (const char* x=std::getenv("RUN_SEQUENCE_LAYERS")) config.layers=std::atoi(x);
     config.colour_format = format;
     // RUN_SEQUENCE_NOREUSE=1 builds the runtime as it was before temporal reuse (direct sampling and storing
     // on), to price what allowing reuse costs the frames that run the network.
@@ -78,11 +79,12 @@ int main(int argc, char** argv) try {
     temporal.shaders = std::string(argv[1]) + "/dlssnr-amd/shaders/temporal";
     config.temporal_clock=std::make_shared<nr::TemporalClock>();
     auto runtime=std::make_unique<nr::Runtime>(host, config, nr::ControlMaskConfig{}, temporal);
-    std::printf("network_selected %d experimental %d optimized %d",int(runtime->network()),runtime->experimental(),runtime->optimized());
+    std::printf("network_selected %d experimental %d optimized %d",int(runtime->network()),runtime->small_fp8_optimized(),runtime->silver_aardwold_optimized());
 #if NR_INT4
     std::printf(" layers %d int4 %d",runtime->layers(),runtime->int4());
 #endif
     std::printf("\n");
+    std::printf("network_layers %d legacy_small %d\n",runtime->layers(),runtime->small_fp8_experimental());
 
     nr::EngineFrame frame;
     frame.colour.image = image.handle; frame.colour.format = format; frame.colour.width = width; frame.colour.height = height;

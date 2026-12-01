@@ -6,7 +6,7 @@ cd -- "$(dirname -- "$0")/../.."
 [[ ${NR_ARCH:-x86_64} == x86_64 ]] || { echo 'Z1 Extreme releases require NR_ARCH=x86_64' >&2; exit 2; }
 [[ ${NR_SHADER_PROFILE:-z1-extreme-turbo} == z1-extreme-turbo ]] || { echo 'Z1 Extreme releases require the Turbo profile' >&2; exit 2; }
 export NR_GPU=rdna3 NR_ARCH=x86_64 NR_SHADER_PROFILE=z1-extreme-turbo
-unset NR_MODEL NR_MODEL_SMALL NR_INT4 NR_PROGRAMS_ONLY NR_LAYER32
+unset NR_MODEL NR_MODEL_SMALL NR_MODEL_SILVER_AARDWOLD NR_MODEL_SMALL_FP8 NR_INT4 NR_PROGRAMS_ONLY NR_LAYER32
 if [[ ${1:-} == --check-target ]]; then
     echo 'RDNA3 / x86_64 / z1-extreme-turbo / model-free'
     exit 0
