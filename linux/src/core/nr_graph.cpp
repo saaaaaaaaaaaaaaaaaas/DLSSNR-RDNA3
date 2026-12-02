@@ -1876,8 +1876,12 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         const int zr = (ih + 1) / 2, zc = (iw + 1) / 2, gr = (hc + 1) / 2, gc = (wc + 1) / 2;
         const int edge_rows = std::max(0, std::min(rh, gr) - zr), zero_rows = std::max(0, rh - std::max(zr, gr));
         const int edge_cols = std::max(0, std::min(rw, gc) - zc), zero_cols = std::max(0, rw - std::max(zc, gc));
-        const bool small_fp8_optimized = std::filesystem::exists(spv_dir + "/vit-tail.txt");   // the marker of all its levels
-        if (small_fp8_optimized && zero_rows > 0) {
+        const bool compact_tail = std::filesystem::exists(spv_dir + "/vit-tail.txt");
+        // RDNA3 Small Ultra keeps all ViT tokens but still needs the optimized
+        // model's edge-sink classification and the corresponding INT4 tables.
+        const bool rdna3_small_ultra = NR_ARCH_RDNA3 && std::filesystem::exists(spv_dir + "/rdna3-small-ultra.txt");
+        const bool small_fp8_optimized = compact_tail || rdna3_small_ultra;
+        if (compact_tail && zero_rows > 0) {
             // the token that stands for the zero rows: their first, or with zero columns the one before it (its row's
             // last, a zero column's)
             const uint32_t rep = uint32_t(std::max(zr, gr) * rw) - (zero_cols > 0 ? 1u : 0u);
@@ -1900,7 +1904,14 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         // (1440p class: none of plain zeros), a few ViT heads that attend almost only to them pass any error of the
         // pre block on to every token; the pack's "<variant>-sink/" entries hold a pre block fitted for that (its
         // window means kept), read there in place of "<variant>/" (not at the column-only rasters, see above).
-        if (g_vit_sink && !sink_cols_only && !g_pack.variant.empty() && g_pack.variant.find('-') == std::string::npos) {
+        // The RDNA3 Performance fallback uses its ordinary fitted pack. With
+        // missing sink weights, keep that same pack as well as disabling INT4.
+        bool sink_variant_available = !rdna3_small_ultra;
+#if NR_INT4
+        if (rdna3_small_ultra)
+            sink_variant_available = nr::build_cfg("NR_I4_DIR_SINK") && nr::build_cfg("NR_I4_WEIGHTS_SINK");
+#endif
+        if (g_vit_sink && !sink_cols_only && sink_variant_available && !g_pack.variant.empty() && g_pack.variant.find('-') == std::string::npos) {
             const std::string v = g_pack.variant + "-sink";
             const auto it = g_pack.index.lower_bound(v + "/");
             if (it != g_pack.index.end() && it->first.compare(0, v.size() + 1, v + "/") == 0) g_pack.variant = v;

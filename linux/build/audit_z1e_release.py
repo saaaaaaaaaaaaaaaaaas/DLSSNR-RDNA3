@@ -20,6 +20,7 @@ NETWORKS = (
     'int4/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-balanced/shaders',
     'int4/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-performance/shaders',
     'int4/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders',
+    'int4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra/shaders',
 )
 CONSUMERS = ('reshade/dlssnr_amd.addon64', 'int4/reshade/dlssnr_amd.addon64',
              'optiscaler/asi/dlssnr-amd.asi')
@@ -115,6 +116,18 @@ def main():
     expected = {directory + '/gpu-profile.txt' for directory in NETWORKS}
     if set(markers) != expected or set(markers.values()) != {'z1-extreme-turbo'}:
         raise ValueError('all networks must select the Turbo profile')
+    small_ultra = 'int4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra/shaders/'
+    for name in ('rdna3-small-ultra.txt', 'vit-int4.txt',
+                 'g_gemmproj4.spv.iu4', 'g_gemmproj4s.spv.iu4', 'g_gemmprojw4.spv.iu4',
+                 'g_gemmprojw4s.spv.iu4', 'g_gemmvact4c.spv.iu4',
+                 'g_gemmvqkvnorm4.spv.iu4', 'g_gemmvqkvnorms4.spv.iu4'):
+        if small_ultra + name not in hashes:
+            raise ValueError('missing Small Ultra INT4 marker: ' + name)
+    for suffix in ('', '_SINK'):
+        name = 'CC_SMALL_FP8_OPTIMIZED_INT4' + suffix + '.bin.sha256'
+        calibration = ROOT / 'linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/rdna4' / name
+        if hashes.get('int4/' + name) != hashlib.sha256(calibration.read_bytes()).hexdigest():
+            raise ValueError('missing or incorrect Small Ultra weights checksum: ' + name)
     if any('/runtime/runtime_reuse_' in name and name.endswith('.spv') for name in hashes):
         raise ValueError('legacy reuse shaders in RDNA3 release')
     residual_names = {directory + '/runtime/runtime_seamless.spv' for directory in NETWORKS}

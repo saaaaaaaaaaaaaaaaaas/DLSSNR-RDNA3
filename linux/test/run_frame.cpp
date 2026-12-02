@@ -73,6 +73,7 @@ int main(int argc, char** argv) try {
     host.queue = ctx.queue; host.queue_family = ctx.family;
     nr::RuntimeConfig config;
     config.root = argv[1]; config.width = width; config.height = height;
+    if (const char* layers = std::getenv("RUN_FRAME_LAYERS")) config.layers = std::atoi(layers);
     config.colour_format = format;
     nr::TemporalConfig temporal;
     temporal.enable = engine;

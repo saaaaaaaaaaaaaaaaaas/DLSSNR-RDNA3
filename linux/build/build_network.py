@@ -145,10 +145,7 @@ def main():
     overlay = ('int4-legacy' if a.legacy_int4 else 'int4' if a.int4 else 'performance' if a.performance else 'ultra' if a.ultra else 'optimized' if a.optimized
                else 'experimental' if a.experimental else a.network or '')
     # RDNA3's fitted silver overlays preserve its validated gfx11 kernels and routes.
-    # Small Ultra requires a separate gfx11 ViT int4 port.
     if a.arch == 'rdna3' and a.network:
-        if a.network == 'CC_SMALL_FP8_OPTIMIZED-ultra':
-            ap.error('CC_SMALL_FP8_OPTIMIZED Ultra is not implemented for RDNA3')
         overlay = {'CC_SILVER_AARDWOLD_OPTIMIZED': 'optimized',
                    'CC_SILVER_AARDWOLD_OPTIMIZED-balanced': 'int4',
                    'CC_SILVER_AARDWOLD_OPTIMIZED-performance': 'performance',

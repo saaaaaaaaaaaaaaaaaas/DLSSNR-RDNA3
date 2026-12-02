@@ -82,9 +82,9 @@ made at install too (from
 CC_SMALL_FP8's model), so it also needs the 310.9.16 nvngx_dlssnr.dll; without it, it is greyed out
 in the menus. Ultra Performance needs the same Vulkan layer line as CC_SILVER_AARDWOLD_OPTIMIZED's
 int4 levels.
-On RDNA3, Performance uses its fitted full-resolution layer with full ViT attention; the 4K key/value
-pooling and ViT-tail shortcuts are not used. Small Ultra Performance is unavailable on RDNA3 and
-falls back to a supported level. Silver's INT4 levels remain available.
+On RDNA3, Performance and Ultra use full ViT attention without the 4K key/value pooling or ViT-tail
+shortcuts. Ultra uses Small's INT4 ViT layers and its own calibration; on edge-padded-column-only
+rasters it falls back to Performance to avoid temporal drift.
 
 LumeniteFX (optional, reshade-feeder routes only): motion vectors from LumeniteFX Kernel (by Afzaal
 (Kaidō), https://github.com/umar-afzaal/LumeniteFX, AGNYA licence). It is not part of this project and

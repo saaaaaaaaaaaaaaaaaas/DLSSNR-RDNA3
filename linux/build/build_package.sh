@@ -408,15 +408,13 @@ if [[ "$arch" == x86_64 || "$arch" == i686 ]]; then
     for n in CC_SILVER_AARDWOLD_OPTIMIZED-balanced CC_SILVER_AARDWOLD_OPTIMIZED-performance CC_SILVER_AARDWOLD_OPTIMIZED-ultra; do
         cp -r -- "$out/int4/parts/$n" "$i4/dlssnr-amd/$n"
     done
-    if [[ "$gpu" != rdna3 ]]; then
     # CC_SMALL_FP8_OPTIMIZED's int4 layers (Ultra Performance): dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra and the SHA-256
     # of the weights the generator (--network CC_SMALL_FP8_OPTIMIZED) must make from CC_SMALL_FP8_OPTIMIZED's
     # (linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/<arch>/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256)
     cp -r -- "$out/int4/parts/CC_SMALL_FP8_OPTIMIZED-ultra" "$i4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra"
-    cp -- "linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/$NR_GPU_ARCH/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256" "$i4/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256"
+    cp -- "linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/${NR_INT4_DATA:-$NR_GPU_ARCH}/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256" "$i4/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256"
     # ... and of the 1440p-class frames' (--sink, from CC_SMALL_FP8_OPTIMIZED-ultra/vit-sink)
-    cp -- "linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/$NR_GPU_ARCH/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin.sha256" "$i4/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin.sha256"
-    fi
+    cp -- "linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/${NR_INT4_DATA:-$NR_GPU_ARCH}/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin.sha256" "$i4/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin.sha256"
     cp -- "$out/int4/parts/dlssnr-int4-weights" "$i4/"
     cp -- "linux/data/int4/$NR_INT4_DATA/dlssnr-int4.sha256" "$i4/CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin.sha256"
 fi

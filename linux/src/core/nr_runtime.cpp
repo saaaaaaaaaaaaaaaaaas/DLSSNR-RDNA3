@@ -1711,13 +1711,6 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         }
         const int want = nr::network_with_layers(nr::kSmallFp8Optimized, lv);
         bool perf = want != nr::kSmallFp8Optimized, ultra = want == nr::kSmallFp8OptimizedUltra;
-#if NR_ARCH_RDNA3
-        if (ultra) {
-            impl_->network_note = "CC_SMALL_FP8_OPTIMIZED Ultra is not supported on RDNA3";
-            nr::logf("[nr] %s: using Performance when available", impl_->network_note.c_str());
-            ultra = false;
-        }
-#endif
         std::error_code ec;
         const char* perf_marker = NR_ARCH_RDNA3 ? "rdna3-small-performance.txt" : "vit-kv-pool.txt";
         if (perf && (!std::filesystem::is_regular_file(sroot / "shaders" / perf_marker, ec) ||

@@ -48,6 +48,9 @@ reconciliation; an unreviewed merge or wholesale replacement is unsafe.
 
 ## Port checks
 
+These checks describe the initial 0.1.0 port. The subsequent Small Ultra INT4
+work and its own qualification are recorded in `RDNA3-SMALL-ULTRA-PORT.md`.
+
 - The post-port full and small model frame outputs at 1080p, 1440p and 4K match
   this machine's pre-port outputs byte for byte; both original strict golden
   checks still report the same pre-existing FAIL. Layer hashes remain exact.

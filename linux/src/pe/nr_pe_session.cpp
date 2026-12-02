@@ -2831,12 +2831,12 @@ void Session::Impl::check_availability() {
         net_switch.unavailable(nr::kSmallFp8OptimizedPerformance, net_switch.reason(nr::kSmallFp8Optimized));
     else if (!exists("dlssnr-amd\\CC_SMALL_FP8_OPTIMIZED-performance\\shaders\\rdna3-small-performance.txt"))
         net_switch.unavailable(nr::kSmallFp8OptimizedPerformance, "RDNA3 Performance shaders are not installed");
-    net_switch.unavailable(nr::kSmallFp8OptimizedUltra, "not supported on RDNA3 yet");
 #else
     if (!net_switch.reason(nr::kSmallFp8Optimized).empty())
         net_switch.unavailable(nr::kSmallFp8OptimizedPerformance, net_switch.reason(nr::kSmallFp8Optimized));
     else if (!exists("dlssnr-amd\\CC_SMALL_FP8_OPTIMIZED-performance\\shaders\\vit-kv-pool.txt"))
         net_switch.unavailable(nr::kSmallFp8OptimizedPerformance, "not installed (run install.sh again)");
+#endif
     // its Ultra Performance: Performance's needs and its int4 layers (as CC_SILVER_AARDWOLD_OPTIMIZED's)
     if (!net_switch.reason(nr::kSmallFp8OptimizedPerformance).empty())
         net_switch.unavailable(nr::kSmallFp8OptimizedUltra, net_switch.reason(nr::kSmallFp8OptimizedPerformance));
@@ -2850,7 +2850,6 @@ void Session::Impl::check_availability() {
 #else
     else
         net_switch.unavailable(nr::kSmallFp8OptimizedUltra, "its int4 layers are not in this build");
-#endif
 #endif
     // CC_SILVER_AARDWOLD_OPTIMIZED (Quality), then its int4 layers on top (Balanced, then Performance, Ultra Performance)
     if (!exists("dlssnr-amd\\CC_SILVER_AARDWOLD.bin"))

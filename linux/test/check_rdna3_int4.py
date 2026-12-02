@@ -55,7 +55,7 @@ def build(model):
     shutil.copytree(ROOT / "build" / "linux" / "rdna3" / "network", data / "shaders")
     shutil.copytree(INT4 / "data", data / "int4")
     shutil.copyfile(model, data / "CC_SILVER_AARDWOLD.bin")
-    log = run([str(INT4 / "dlssnr-int4-weights"), str(data / "CC_SILVER_AARDWOLD.bin"), str(data / "int4"), str(data / "dlssnr-int4.bin")])
+    log = run([str(INT4 / "dlssnr-int4-weights"), "--network", "CC_SILVER_AARDWOLD_OPTIMIZED", str(data / "CC_SILVER_AARDWOLD.bin"), str(data / "int4"), str(data / "dlssnr-int4.bin")])
     return log
 
 

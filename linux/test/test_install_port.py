@@ -20,6 +20,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--model', type=Path, required=True)
     ap.add_argument('--small', type=Path, help='optional locally owned CC_SMALL_FP8.bin')
+    ap.add_argument('--small-ultra-source', type=Path, help='qualification directory containing the int4 generator and small-ultra-data')
     args = ap.parse_args()
     scratch = ROOT / 'build' / 'install-port-test'
     scratch.mkdir(parents=True, exist_ok=True)
@@ -89,6 +90,20 @@ def main():
             assert not (game/'dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra').exists()
             run('remove');check_originals()
             print('Installer: legacy and optimized small models, RDNA3 without small Ultra PASS')
+            if args.small_ultra_source:
+                shutil.copy2(args.small_ultra_source/'dlssnr-int4-weights',generator)
+                ultra=pkg/'int4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra'
+                shutil.copytree(args.small_ultra_source/'small-ultra-data',ultra)
+                for suffix in ('', '_SINK'):
+                    checksum=f'CC_SMALL_FP8_OPTIMIZED_INT4{suffix}.bin.sha256'
+                    shutil.copy2(ultra/checksum,pkg/'int4'/checksum)
+                run('optiscaler','--model','CC_SMALL_FP8_OPTIMIZED','--renodx','--no-lumenite')
+                for suffix in ('', '_SINK'):
+                    model=f'CC_SMALL_FP8_OPTIMIZED_INT4{suffix}.bin'
+                    assert hashlib.sha256((game/'dlssnr-amd'/model).read_bytes()).hexdigest()==(pkg/'int4'/f'{model}.sha256').read_text().split()[0]
+                assert (game/'dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra/shaders/vit-int4.txt').exists()
+                run('remove');check_originals()
+                print('Installer: Small Ultra and sink INT4 weights PASS')
     print('Installer: plugin coexistence, backup, reinstall and interrupted uninstall PASS')
 
 if __name__ == '__main__':

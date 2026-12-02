@@ -29,7 +29,7 @@ src=linux/data/CC_SILVER_AARDWOLD_OPTIMIZED-balanced/${NR_INT4_DATA:-$NR_GPU_ARC
 [[ -f "$src/settings.txt" ]] || { echo "missing $src" >&2; exit 1; }
 rm -rf -- "$out"; mkdir -p -- "$out/layer" "$out/gen"
 networks=(CC_SILVER_AARDWOLD_OPTIMIZED-balanced CC_SILVER_AARDWOLD_OPTIMIZED-performance CC_SILVER_AARDWOLD_OPTIMIZED-ultra)
-[[ "$NR_GPU_ARCH" == rdna3 ]] || networks+=(CC_SMALL_FP8_OPTIMIZED-ultra)
+networks+=(CC_SMALL_FP8_OPTIMIZED-ultra)
 for n in "${networks[@]}"; do
     python3 linux/build/build_network.py "$NR_GPU_ARCH" --network "$n" --out "$out/network-$n" > /dev/null
 done
@@ -80,12 +80,10 @@ for n in CC_SILVER_AARDWOLD_OPTIMIZED-balanced CC_SILVER_AARDWOLD_OPTIMIZED-perf
     rm -f -- "$e/CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin.sha256"
     [[ $n == *-ultra ]] && cp -r -- "linux/data/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/${NR_INT4_DATA:-$NR_GPU_ARCH}"/. "$e/"   # its tables and settings.txt
 done
-if [[ "$NR_GPU_ARCH" != rdna3 ]]; then
 e="$out/CC_SMALL_FP8_OPTIMIZED-ultra"
 mkdir -p -- "$e/shaders"
 cp -- "$out/network-CC_SMALL_FP8_OPTIMIZED-ultra"/g_* "$out/network-CC_SMALL_FP8_OPTIMIZED-ultra"/*.txt "$e/shaders/"
 cp -r -- "$out/network-CC_SMALL_FP8_OPTIMIZED-ultra/temporal" "$e/shaders/temporal"
-cp -r -- "linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/$NR_GPU_ARCH"/. "$e/"
+cp -r -- "linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/${NR_INT4_DATA:-$NR_GPU_ARCH}"/. "$e/"
 rm -f -- "$e/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256" "$e/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin.sha256"
-fi
 echo "$out: int4 networks$(for n in "${networks[@]}"; do echo -n " $n $(ls "$out/$n/shaders"/g_*.spv | wc -l)"; done) pipelines"
