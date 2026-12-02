@@ -1,100 +1,162 @@
 # Importing custom small-model weights
 
-The importer converts a custom `WEIGHTS_CC_SMALL_FP8` resource into the
-`NRMODEL1` container used by this project. It runs on the CPU with Python 3
-and the existing model unpackers; it does not change the runtime or shaders.
+The importer converts a custom `WEIGHTS_CC_SMALL_FP8` resource into this
+project's `NRMODEL1` containers. It runs on the CPU with Python 3 and the
+existing unpackers. Default outputs are:
+
+| File | Contents |
+| --- | --- |
+| `CC_SMALL_FP8.bin` | Imported custom weights, using the original network |
+| `CC_SMALL_FP8_OPTIMIZED.bin` | Custom/stock-fitted hybrid including `performance/` and `performance-sink/` entries |
+| `CC_SMALL_FP8_EXPERIMENTAL.bin` | Custom/stock-fitted hybrid for the legacy experimental network |
 
 ## Acceptance matrix
 
 | Feature | Required behavior | Verification |
 | --- | --- | --- |
-| Raw FP8 resource | Validate the complete 310.9.16 small-model layout before unpacking | Private FP8 resource and malformed-input checks |
-| Existing model pack | Accept the same entry names and sizes as the stock small model | Stock model reproduced exactly |
-| A folder of variants | Select the supported FP8 layout by its contents; reject ambiguous sets | Private FP8/FP16/INT8 set; synthetic ambiguity check |
-| FP16 and INT8 resources | Reject with an explanation; never reinterpret or silently quantize them | Both private alternative layouts rejected |
-| Normal output | Preserve the existing unpackers' output bytes | Exact comparison with an independently prepared custom pack |
-| Experimental output | Never XOR a stock-model delta onto custom weights | Stock output checksum and all 255 entries checked |
-| File handling | Stage outputs together; refuse an existing destination; leave source files alone | Failure and overwrite checks |
-| Distribution | Commit code and metadata only; no model weights | Generated weights stay under ignored artifacts/ |
+| Raw FP8 resource | Validate the complete small-model layout before unpacking | Private resource and malformed-input checks |
+| Existing normal pack | Accept the original entry names, sizes and finite weights | Stock SHA-256 reproduced |
+| Folder of variants | Select by contents; reject ambiguous sets and FP16/INT8 layouts | Private set and synthetic ambiguity checks |
+| Normal output | Preserve existing unpacker output bytes | Custom output matches the independent conversion |
+| Optimized hybrid | Recover fitted entries and both Performance prefixes from the unchanged base | Official stock SHA-256 and entry provenance checked |
+| Legacy experimental hybrid | Preserve the existing fitted-entry behavior | Official stock SHA-256 and entry provenance checked |
+| Asset paths | Resolve current source, package, portable and explicit asset-root layouts | Unit tests and portable CLI run |
+| File handling | Refuse existing output and stage all model outputs together | Failure and overwrite checks |
+| Distribution | Build an archive from a model-free allowlist | Archive contents audited; private weights stay under ignored artifacts/ |
 
-The stock experimental network changes activations and attention, and its
-replacement weights were fitted to the stock model. A full experimental
-variant of a trained custom model requires new calibration. Reusing the
-stock fitted entries produces a hybrid, which must be identified as such.
+## Portable usage
 
-## Usage
-
-Run from the repository root, replacing `INPUT`, `ORIGINAL`, and
-`NEW_DIRECTORY` with paths. INPUT can be a raw FP8 `.bin`, a directory of
-`.bin` variants, or an existing **normal** `CC_SMALL_FP8.bin` pack:
+Linux and Python 3 are required. No GPU, Python packages, compiler or shader
+build is needed for conversion. Replace every `/path/to/...` with your path:
 
 ```sh
-python3 linux/package/model-tools/import_small_model.py INPUT \
-    --reference-small ORIGINAL --output NEW_DIRECTORY
+mkdir -p "/path/to/tools"
+tar -xzf "/path/to/dlssnr-small-model-tool.tar.gz" -C "/path/to/tools"
+cd "/path/to/tools/dlssnr-small-model-tool"
+
+python3 model-tools/import_small_model.py "/path/to/weights-set" \
+    --reference-small "/path/to/original/CC_SMALL_FP8.bin" \
+    --output "/path/to/output/custom-model"
 ```
 
-`ORIGINAL` must be an unchanged stock `CC_SMALL_FP8.bin` extracted from
-DLL 310.9.16 (SHA-256 `7e966e2639dbec6596aa0bac3b8761137d2c40ca8cb4aca30df7ca10043c6e33`),
-or the directory containing that file. Keep it separately if the game's
-installed model has already been replaced. The stock pack can also be used
-as INPUT without `--reference-small` to reproduce both stock outputs.
+Input can be a raw FP8 `.bin`, a directory of `.bin` variants, or an existing
+**normal** `CC_SMALL_FP8.bin` pack. Folder selection uses contents, not a
+filename CRC or the word "FP8". Multiple different supported models require
+an explicit input file. FP16/INT8 resources made for modified NVIDIA DLLs
+have another layout and are rejected. Other model architectures/revisions
+require a different importer.
 
-For only the normal model, no original reference is needed:
+`--reference-small` must name an unchanged stock `CC_SMALL_FP8.bin` extracted
+from DLL 310.9.16, or a directory containing it. Its SHA-256 must be
+`7e966e2639dbec6596aa0bac3b8761137d2c40ca8cb4aca30df7ca10043c6e33`.
+Keep this file separately if the game's installed model has been replaced.
+The original model is supplied by the user, not bundled with the tool.
+Using the stock normal pack as input also works without `--reference-small`
+and reproduces all three stock outputs.
+
+The output directory must not exist. The importer validates names, sizes,
+data bounds and finite weights, stages all outputs, then publishes the
+directory. `import-report.json` lists output hashes, fitted replacements,
+added entries and preserved custom-entry counts. Raw imports also save
+unpacker logs. Existing source/model files remain unchanged.
+
+To produce only normal weights, without an original reference:
 
 ```sh
-python3 linux/package/model-tools/import_small_model.py INPUT \
-    --small-only --output NEW_DIRECTORY
+python3 model-tools/import_small_model.py "/path/to/new-weights.bin" \
+    --small-only --output "/path/to/output/normal-model"
 ```
 
-Both forms accept absolute paths and work from any current directory when
-the script path is absolute. No GPU, Python packages, compiler or shader
-build is required. The tool is included in Linux packages' `model-tools/`.
-In an unpacked package the command starts with
-`python3 model-tools/import_small_model.py` instead.
-
-The output directory must not exist. The importer stages the results,
-checks entry names, sizes, bounds and finite values, then publishes the
-directory with the model file(s), an `import-report.json`, and unpacker
-logs for raw inputs. It does not install them into a game. Back up existing
-models before copying the generated files to the game's `dlssnr-amd/`.
-Use `[Network] Model=CC_SMALL_FP8` or `CC_SMALL_FP8_EXPERIMENTAL` with the
-project's corresponding shaders already installed.
-
-Directory selection uses the file contents, not a filename's CRC or the
-word "FP8". Different supported models in one directory are ambiguous and
-require an explicit input file. FP16/INT8 resources made for modified NVIDIA
-DLLs have a different layout and are rejected. Different architectures and
-other model revisions require another importer.
-
-## Experimental hybrid
-
-The supplied stock experimental delta describes **64 replacement entries**.
-The tool first recovers their fitted bytes from the unchanged original and
-verifies the complete stock experimental checksum. It then replaces those
-64 entries in the custom model, preserving the other **191 entries** exactly.
-The report lists every replacement and records both output hashes.
-
-This is a hybrid approximation, not a recalibration of the custom model.
-Compatibility of the container does not establish image quality, the
-strength of an effect, numerical equivalence to a custom NVIDIA DLL, or
-game performance. A full custom experimental model requires new fitting
-for the changed activations and fixed-attention layers. Never apply the
-stock bytewise XOR delta directly to custom weights.
-
-## Verification
+To produce normal and optimized weights, omitting the legacy experimental:
 
 ```sh
+python3 model-tools/import_small_model.py "/path/to/new-weights.bin" \
+    --reference-small "/path/to/original/CC_SMALL_FP8.bin" \
+    --variants optimized --output "/path/to/output/optimized-model"
+```
+
+`--variants experimental` retains the previous two-output workflow.
+
+## Current paths and installation
+
+Keep these portable folders together:
+
+```text
+dlssnr-small-model-tool/
+  model-tools/
+    import_small_model.py
+    descriptor-CC_SMALL_FP8.json
+    model-files-CC_SMALL_FP8.txt
+    ...unpacker scripts...
+  CC_SMALL_FP8_OPTIMIZED/
+    CC_SMALL_FP8_OPTIMIZED.delta
+    CC_SMALL_FP8_OPTIMIZED.bin.sha256
+  experimental/
+    dlssnr-small-experimental.delta
+    dlssnr-small-experimental.sha256
+```
+
+The importer also resolves data from a checkout's `linux/data/` or an
+unpacked Linux package. If fitted assets are elsewhere, add
+`--assets "/path/to/project-or-package"`; it searches that directory,
+its `data/`, and its `linux/data/`. Metadata and unpacker scripts remain
+beside the importer in `model-tools/`.
+
+From a source checkout, replace `model-tools/import_small_model.py` in the
+commands with `linux/package/model-tools/import_small_model.py`. Paths are
+resolved from the script location, so absolute script/input/output paths
+work from any current directory.
+
+For installation, close the game and back up its existing models. Copy the
+generated `.bin` files to `/path/to/game/dlssnr-amd/`. The corresponding
+shaders must already be installed. Select the model with `[Network] Model`:
+`CC_SMALL_FP8`, `CC_SMALL_FP8_OPTIMIZED`, or `CC_SMALL_FP8_EXPERIMENTAL`.
+The optimized level is `[CC_SMALL_FP8_OPTIMIZED] Layers=Quality` or
+`Performance` (Balanced uses Quality).
+
+Ultra additionally needs matching `CC_SMALL_FP8_OPTIMIZED_INT4.bin` and
+`CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin`. This CPU FP8 importer does not
+generate them. Use Quality or Performance for a custom optimized hybrid;
+stock INT4 packs are not established as compatible with its custom weights.
+The report records `ultra_int4_generated: false`.
+
+## Hybrid semantics
+
+Fitted stock layers implement changed activations and attention. A full
+optimized/experimental version of new trained weights requires new fitting.
+The tool recovers actual fitted bytes from the original model and verifies
+the complete official output checksum before placing those bytes in the
+custom model. It never applies a stock bytewise XOR delta to custom weights.
+
+The current optimized delta replaces **52 base entries**, adds **14 entries**
+under `performance/` and `performance-sink/`, and preserves **203 custom
+entries**: **269 total**. Added entries are recovered relative to the
+unchanged original, even when the delta also replaces their base entry.
+The legacy experimental delta replaces **64 entries**, preserving **191**:
+**255 total**. The report lists the exact provenance for each hybrid.
+
+These are hybrid approximations, without new calibration. Container and
+checksum checks do not establish image quality, the strength of an effect,
+equivalence to a custom NVIDIA DLL, or game performance.
+
+## Building and verification
+
+Build the portable archive from the current checkout:
+
+```sh
+python3 linux/build/build_model_import_tool.py \
+    --output "/path/to/output/dlssnr-small-model-tool.tar.gz"
 python3 linux/test/test_import_small_model.py -v
 ```
 
-The ten CPU tests cover malformed resources and packs, layout selection,
-ambiguous directories, non-finite weights, invalid deltas, reference and
-fitted checksums, entry provenance, and refusal to overwrite output.
-They use synthetic fixtures and include no model weights.
+The archive builder includes only the importer, its unpackers and named
+metadata, both fitted deltas/checksums, the guide, and the license. It
+refuses to overwrite an existing archive and never includes private weights.
 
-Local checks with private input files additionally reproduced the stock
-normal and experimental model hashes, compared the imported custom normal
-pack byte for byte with an independent conversion, and verified each hybrid
-entry against its custom or fitted reference. GPU inference and visual
-validation remain unrun. No runtime, shader, golden, or original extraction
-checksum was changed; custom weights need their own visual reference.
+CPU tests use synthetic fixtures: malformed resources/packs, ambiguous
+inputs, non-finite weights, bad deltas/checksums, Performance/sink additions,
+agreement with upstream `delta_weights.py`, asset discovery and the portable
+archive. Local private-file checks reproduce all three stock hashes and
+verify every custom hybrid entry against its custom or fitted source.
+GPU inference and visual validation remain unrun. Runtime/shaders, original
+extraction checksums and goldens are unchanged.

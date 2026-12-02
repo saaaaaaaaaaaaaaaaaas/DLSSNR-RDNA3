@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -140,6 +141,92 @@ class ImporterTests(unittest.TestCase):
                 importer.make_hybrid(custom, reference, expected, change, "0" * 64)
             with self.assertRaisesRegex(importer.FormatError, "unchanged stock"):
                 importer.make_hybrid(custom, custom, expected, change, hashlib.sha256(fitted).hexdigest())
+
+    def test_optimized_additions_match_upstream_and_keep_original_base(self):
+        expected = {"a": 2, "b": 2}
+        reference = pack([("a", b"\x01\x02"), ("b", b"\x03\x04")])
+        custom = pack([("a", b"\x50\x60"), ("b", b"\x70\x80")])
+        changes = delta([("a", b"\x04\x04"), ("performance/a", b"\x08\x08"),
+                         ("performance-sink/a", b"\x10\x10")])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "base").write_bytes(reference)
+            (folder / "delta").write_bytes(changes)
+            subprocess.run([sys.executable, str(TOOLS.parents[1] / "build/delta_weights.py"), "apply",
+                            str(folder / "base"), str(folder / "delta"), str(folder / "fitted")], check=True)
+            fitted = (folder / "fitted").read_bytes()
+        with patch.object(importer, "STOCK_SHA256", importer.digest(reference)):
+            stock, names = importer.make_hybrid(reference, reference, expected, changes,
+                                               importer.digest(fitted), allow_variants=True)
+            self.assertEqual(stock, fitted)
+            hybrid, _ = importer.make_hybrid(custom, reference, expected, changes,
+                                            importer.digest(fitted), allow_variants=True)
+        sizes, matrices, floats = importer.hybrid_schema(expected, {"a": [(0, 2)]}, {"b": "<e"}, names)
+        index = importer.parse_pack(hybrid, sizes, require_alignment=False)
+        values = {n: hybrid[off:off + size] for n, (off, size) in index.items()}
+        self.assertEqual(values, {"a": b"\x05\x06", "b": b"\x70\x80",
+                                  "performance/a": b"\x09\x0a", "performance-sink/a": b"\x11\x12"})
+        self.assertIn("performance/a", matrices)
+        self.assertEqual(floats, {"b": "<e"})
+        with self.assertRaises(importer.FormatError):
+            importer.parse_pack(hybrid, sizes)
+        with self.assertRaises(importer.FormatError):
+            importer.parse_pack(hybrid[:-1], sizes, require_alignment=False)
+
+    def test_variant_delta_rejects_unknown_prefixes_and_sizes(self):
+        for name, value in [("ultra/a", b"12"), ("performance/../a", b"12"),
+                            ("performance/performance/a", b"12"), ("performance/a", b"1234")]:
+            with self.assertRaises(importer.FormatError):
+                importer.delta_entries(delta([(name, value)]), {"a": 2}, allow_variants=True)
+        with self.assertRaises(importer.FormatError):
+            importer.delta_entries(delta([("performance/a", b"12")]), {"a": 2})
+
+    def test_assets_resolve_current_source_package_and_override_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for variant, (_, directory, delta_name, sums) in importer.VARIANTS.items():
+                for assets in (root / "source/linux/data", root / "portable"):
+                    folder = assets / directory
+                    folder.mkdir(parents=True)
+                    (folder / delta_name).write_bytes(b"delta")
+                    (folder / sums[0]).write_text("0" * 64)
+                with patch.object(importer, "HERE", root / "source/linux/package/model-tools"):
+                    self.assertEqual(importer.variant_assets(variant)[0], root / "source/linux/data" / directory / delta_name)
+                with patch.object(importer, "HERE", root / "portable/model-tools"):
+                    self.assertEqual(importer.variant_assets(variant)[0], root / "portable" / directory / delta_name)
+                    self.assertEqual(importer.variant_assets(variant, root / "source")[0],
+                                     root / "source/linux/data" / directory / delta_name)
+                    with self.assertRaisesRegex(importer.FormatError, "--assets"):
+                        importer.variant_assets(variant, root / "missing")
+
+    def test_empty_or_invalid_checksum_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checksum = Path(tmp) / "model.sha256"
+            for value in ("", "not-a-checksum", "g" * 64):
+                checksum.write_text(value)
+                with self.assertRaisesRegex(importer.FormatError, "invalid SHA-256"):
+                    importer.read_checksum(checksum)
+            checksum.write_text("A" * 64 + "  model.bin\n")
+            self.assertEqual(importer.read_checksum(checksum), "a" * 64)
+
+    def test_portable_archive_contains_updated_metadata_and_no_weights(self):
+        builder = TOOLS.parents[1] / "build/build_model_import_tool.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "portable.tar.gz"
+            result = subprocess.run([sys.executable, str(builder), "--output", str(archive)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with tarfile.open(archive) as tar:
+                names = [m.name for m in tar.getmembers()]
+                self.assertEqual(len(names), 16)
+                self.assertIn("dlssnr-small-model-tool/model-tools/descriptor-CC_SMALL_FP8.json", names)
+                self.assertIn("dlssnr-small-model-tool/CC_SMALL_FP8_OPTIMIZED/CC_SMALL_FP8_OPTIMIZED.delta", names)
+                self.assertFalse(any(n.endswith((".bin", ".dll", ".exe", ".spv")) for n in names))
+            previous = archive.read_bytes()
+            result = subprocess.run([sys.executable, str(builder), "--output", str(archive)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(archive.read_bytes(), previous)
 
     def test_cli_preserves_existing_destination_and_source(self):
         with tempfile.TemporaryDirectory() as tmp:

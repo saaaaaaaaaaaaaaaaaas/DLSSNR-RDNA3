@@ -349,9 +349,10 @@ whose extracted model matches the pinned hashes. Do not commit the zip or anythi
 
 Custom FP8 small-model resources can be imported with
 `python3 linux/package/model-tools/import_small_model.py INPUT --reference-small ORIGINAL --output NEW_DIRECTORY`.
-It creates `CC_SMALL_FP8.bin` and a hybrid `CC_SMALL_FP8_EXPERIMENTAL.bin` using the original model's fitted
-experimental entries. See [the importer guide](docs/MODEL-BIN-IMPORT.md) for supported inputs, the hybrid's
-limitations, and CPU checks. Keep custom weights outside Git and distributed packages too.
+It creates `CC_SMALL_FP8.bin`, a hybrid `CC_SMALL_FP8_OPTIMIZED.bin` with Performance/sink entries, and the legacy
+`CC_SMALL_FP8_EXPERIMENTAL.bin`, using the original model's verified fitted entries. The separate Ultra INT4 packs
+are not generated. See [the importer guide](docs/MODEL-BIN-IMPORT.md) for portable commands, current data paths,
+hybrid limitations, and CPU checks. Keep custom weights outside Git and distributed packages too.
 
 ## Building
 
