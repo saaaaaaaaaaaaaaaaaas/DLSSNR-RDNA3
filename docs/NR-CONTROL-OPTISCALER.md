@@ -19,6 +19,10 @@ and calls the real DXGI underneath them. Watching only the game's dxgi.dll
 therefore misses the inner factories and their swap-chain/queue association.
 The prior network validation did not exercise this presentation path.
 
+The port's `nr_pe_menu.cpp` change was a comment edit; its queue table and the
+proxy-only `hook_game_dxgi` behavior were inherited. This review addresses that
+compatibility gap, not a new numerical review of the Small Ultra kernels.
+
 | Area | Planned behavior | Acceptance / evidence |
 | --- | --- | --- |
 | Proxy and real factories | Observe factory creation in both loaded DXGI modules before swap-chain creation | PASS: PE regression; real OptiScaler / DXVK GPU fixture |
@@ -57,6 +61,10 @@ from 960x640 to 1024x720, and the actual presented buffers are read back as PPM.
   diagnostics or menu errors; both post-resize readbacks contain NR Control.
 - Patched source with the owner's ReShade DLL: ReShade loads, its swap-chain
   wrappers are observed, both queues render the menu and resize successfully.
+- OptiScaler `10.0.0-dev e7e3872d` (2026-10-30), before the owner's reported
+  November 4 compatibility boundary: PASS, 780 menu frames, zero queue misses
+  or menu errors, both queues and resize. GPU logs identify AMD Ryzen Z1 Extreme
+  (RADV PHOENIX), RADV 26.2.6.
 - PE hook regression passes; its outer-only negative control fails specifically
   because inner factories were not observed. The same-module case passes too.
 - `control_presentation.cpp`, `check_paths.sh`, `check_imgui.sh`, and full
@@ -111,4 +119,30 @@ The update replaces only `OptiScaler/plugins/dlssnr-amd.asi` with the game close
 Back up the old ASI outside the plugins directory first. Restore that file to
 roll back. Keep the installed 0.1.0 RDNA3 models, shaders, probe and settings.
 No OptiScaler/provider replacement is needed. Artifact paths and final source ID
-are recorded after the final build.
+are listed below.
+
+- Branch: `fix/nr-control-optiscaler-dxgi`.
+- ASI source/build ID: `ff5934c`. The main ASI object was recompiled after the
+  commit to stamp that ID and relinked with the full build's unchanged objects.
+  Subsequent documentation commits do not change the executable.
+- Final ASI was tested again with November 27 OptiScaler and ReShade: PASS,
+  782 menu frames, two overlays, zero missing-queue/menu errors. Both captured
+  1024x720 buffers contain the menu; baseline captures are uniform backgrounds.
+- Final ASI SHA-256:
+  `f6fef9cbdf6890af5f2942e322cc0b11ac0f5a574899de02da59f290cec03800`.
+- Archive: `artifacts/nr-control-hotfix/NR-Control-OptiScaler-ff5934c-rdna3.tar.gz`.
+  SHA-256: `27238b36bd38e5c1fd5980ce31af5461e9b1c3a7e3f5a8776276810d25d0b8cc`.
+  Its eight files are the ASI, README, project license and five dependency notices.
+  The archive was audited against that exact allowlist; it contains no models,
+  NVIDIA files, OptiScaler or ReShade binaries.
+- Screenshots: `artifacts/nr-control-hotfix/screenshots/before.png`, `after.png`
+  and `menu.png`. These are standalone test readbacks, not game screenshots.
+- Evidence: `artifacts/nr-control-hotfix/evidence/` contains successful baseline,
+  final, older-OptiScaler and PE regression logs. Build logs are
+  `build/nr-control-build.log`, `build/nr-control-build-final.log`,
+  `build/nr-control-build-stamped.log`.
+- The rebuilt probe is byte-identical to the installed probe:
+  SHA-256 `bab4af7272debf996d6de6dca36f46c3d0975e39a96f673d5aae8df18cacab93`.
+  It is deliberately absent from the update.
+- Final PE: AMD64, zero timestamp, exports InitializeASI, no static Vulkan-loader
+  or dynamic MinGW/libwinpthread imports. No release tag is created.
