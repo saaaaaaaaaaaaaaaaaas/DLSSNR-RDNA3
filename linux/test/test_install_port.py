@@ -21,6 +21,7 @@ def main():
     ap.add_argument('--model', type=Path, required=True)
     ap.add_argument('--small', type=Path, help='optional locally owned CC_SMALL_FP8.bin')
     ap.add_argument('--small-ultra-source', type=Path, help='qualification directory containing the int4 generator and small-ultra-data')
+    ap.add_argument('--silver-variants', type=Path, help='directory with conservative and wide shader variants')
     args = ap.parse_args()
     scratch = ROOT / 'build' / 'install-port-test'
     scratch.mkdir(parents=True, exist_ok=True)
@@ -90,6 +91,21 @@ def main():
             assert not (game/'dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra').exists()
             run('remove');check_originals()
             print('Installer: legacy and optimized small models, RDNA3 without small Ultra PASS')
+            if args.silver_variants:
+                for name in ('conservative','wide'):
+                    shutil.copytree(args.silver_variants/name,pkg/'int4/silver-ultra-variants'/name)
+                write(pkg/'int4/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders/g_fswin64.spv',b'stock shader')
+                for name in ('conservative','wide'):
+                    run('optiscaler','--model','CC_SMALL_FP8','--renodx','--no-lumenite','--silver-ultra',name)
+                    expected=(pkg/'int4/silver-ultra-variants'/name/'g_fswin64.spv').read_bytes()
+                    assert (game/'dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders/g_fswin64.spv').read_bytes()==expected
+                    run('remove');check_originals()
+                run('optiscaler','--model','CC_SMALL_FP8','--renodx','--no-lumenite','--silver-ultra','stock')
+                assert (game/'dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders/g_fswin64.spv').read_bytes()==b'stock shader'
+                run('remove');check_originals()
+                run('optiscaler','--model','CC_SMALL_FP8','--renodx','--no-lumenite','--silver-ultra','invalid',ok=False)
+                check_originals()
+                print('Installer: opt-in Silver Ultra variants PASS')
             if args.small_ultra_source:
                 shutil.copy2(args.small_ultra_source/'dlssnr-int4-weights',generator)
                 ultra=pkg/'int4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra'

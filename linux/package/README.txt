@@ -423,3 +423,9 @@ Uninstall
 Only the files in the installation record are deleted (dlssnr-amd.ini and the logs included). A file
 of the game folder that the installation replaced (for example another mod's dxgi.dll) is put back
 from dlssnr-amd-backup/.
+
+Silver Ultra shader options (RDNA3 Turbo): install.sh offers No change, Conservative
+(about 2.5% faster, 0.15 dB lower PSNR) and Wide (about 3.9% faster,
+0.60 dB lower PSNR). Figures describe a measured network pass on the Z1
+Extreme, not game FPS. These options alter the image and only affect Silver Ultra.
+For unattended installs use --silver-ultra stock, conservative or wide.

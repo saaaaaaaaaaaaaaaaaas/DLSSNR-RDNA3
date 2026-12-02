@@ -408,6 +408,11 @@ if [[ "$arch" == x86_64 || "$arch" == i686 ]]; then
     for n in CC_SILVER_AARDWOLD_OPTIMIZED-balanced CC_SILVER_AARDWOLD_OPTIMIZED-performance CC_SILVER_AARDWOLD_OPTIMIZED-ultra; do
         cp -r -- "$out/int4/parts/$n" "$i4/dlssnr-amd/$n"
     done
+    if [[ "$gpu" == rdna3 && "$profile" == z1-extreme-turbo ]]; then
+        mkdir -p "$i4/silver-ultra-variants"
+        cp -r -- "$out/int4/parts/silver-conservative" "$i4/silver-ultra-variants/conservative"
+        cp -r -- "$out/int4/parts/silver-wide" "$i4/silver-ultra-variants/wide"
+    fi
     # CC_SMALL_FP8_OPTIMIZED's int4 layers (Ultra Performance): dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra and the SHA-256
     # of the weights the generator (--network CC_SMALL_FP8_OPTIMIZED) must make from CC_SMALL_FP8_OPTIMIZED's
     # (linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/<arch>/CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256)

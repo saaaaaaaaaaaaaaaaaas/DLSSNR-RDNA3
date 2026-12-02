@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DLSSNR-AMD-Vulkan installer (Linux)
 #
-#   bash install.sh <folder with the game's exe> [route] [--model <network>] [--renodx | --no-renodx | --wilsjo2]
+#   bash install.sh <folder with the game's exe> [route] [--model <network>] [--silver-ultra stock|conservative|wide] [--renodx | --no-renodx | --wilsjo2]
 #                   [--dll <nvngx_dlssnr.dll or .zip>] [--lumenite [<LumeniteFX zip>] | --no-lumenite]
 #
 # Unreal Engine games: the folder is <project>/Binaries/Win64 (the *-Shipping.exe), not the top folder with the launcher exe.
@@ -75,6 +75,7 @@ lumenite="" lumenite_zip=""
 lumenite_commit=f80e98d716ad72e12af6f7baa727bcfeb4be5094
 model=""        # the network a game starts with ([Network] Model)
 renodx=""
+silver_ultra=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dll) dll=${2:?--dll needs a file path}; shift 2;;
@@ -83,6 +84,8 @@ while [[ $# -gt 0 ]]; do
                 *) echo "--model takes CC_SMALL_FP8, CC_SMALL_FP8_EXPERIMENTAL, CC_SMALL_FP8_OPTIMIZED, CC_SILVER_AARDWOLD or CC_SILVER_AARDWOLD_OPTIMIZED" >&2
                    exit 1;; esac;;
         --renodx) renodx=1; shift;;
+        --silver-ultra) silver_ultra=${2:?--silver-ultra needs stock, conservative or wide}; shift 2
+            case "$silver_ultra" in stock|conservative|wide) ;; *) echo 'invalid --silver-ultra choice' >&2; exit 1;; esac;;
         --lumenite) lumenite=1
             if [[ $# -gt 1 && "$2" == *.zip ]]; then lumenite_zip=$2; shift; fi
             shift;;
@@ -96,6 +99,7 @@ done
 [[ -n "$game" ]] || { sed -n '2,/^# Every installed file is listed/p' "$0"; exit 1; }
 [[ -d "$game" ]] || { echo "no such folder: $game" >&2; exit 1; }
 game=$(cd -- "$game" && pwd)
+
 manifest="$game/dlssnr-amd-install.txt"
 if compgen -G "$game/*/Binaries/Win64/*.exe" > /dev/null; then
     echo "Note: this looks like the top folder of an Unreal Engine game; install into <project>/Binaries/Win64 (the *-Shipping.exe) instead." >&2
@@ -139,6 +143,22 @@ if [[ -z "$route" ]]; then
         4) route=reshade-feeder-dx9;; 5) route=remove;; 6) route=logs;;
         *) echo "invalid choice" >&2; exit 1;;
     esac
+fi
+
+if [[ -d "$here/int4/silver-ultra-variants" && "$route" != remove && "$route" != logs && -z "$silver_ultra" ]]; then
+    silver_ultra=stock
+    if [[ -t 0 ]]; then
+        echo 'Silver Ultra shader option:'
+        echo '  1) No change (default)'
+        echo '  2) Conservative: around 2.5% faster, 0.15 dB lower PSNR than stock Ultra'
+        echo '  3) Wide: around 3.9% faster, 0.60 dB lower PSNR than stock Ultra'
+        read -r -p '1-3 [1]: ' pick || pick=
+        case "${pick:-1}" in 1) ;; 2) silver_ultra=conservative;; 3) silver_ultra=wide;; *) echo 'invalid choice' >&2; exit 1;; esac
+    fi
+fi
+silver_ultra=${silver_ultra:-stock}
+if [[ "$silver_ultra" != stock && ! -f "$here/int4/silver-ultra-variants/$silver_ultra/g_fswin64.spv" ]]; then
+    echo 'Requested Silver Ultra shaders are not present in this package.' >&2; exit 1
 fi
 
 # dlssnr-amd-install.txt, one line each: "F <path>" a file of ours, "D <path>" a folder all ours, "M <path>" a folder
@@ -668,6 +688,10 @@ if [[ $int4 == 1 ]]; then
         (cd -- "$here/int4/dlssnr-amd/$lv" && find . -type f ! -name '*.fix.bin' ! -name '*.mu.bin' -print0 |
             while IFS= read -r -d '' f; do mkdir -p -- "$game/dlssnr-amd/$lv/$(dirname -- "$f")"; cp -- "$f" "$game/dlssnr-amd/$lv/$f"; done)
     done
+    if [[ "$silver_ultra" != stock ]]; then
+        cp -r -- "$here/int4/silver-ultra-variants/$silver_ultra/." "$game/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders/"
+        echo "Silver Ultra shader option: $silver_ultra"
+    fi
     [[ $silver_int4_weights == 1 ]] && mv -- "$silver_int4_tmp/CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin" "$game/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin"
     [[ $small_fp8_int4_weights == 1 ]] && mv -- "$small_fp8_int4_tmp/CC_SMALL_FP8_OPTIMIZED_INT4.bin" "$game/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED_INT4.bin"
     [[ $small_fp8_int4_weights == 1 && -f "$small_fp8_int4_tmp/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin" ]] &&

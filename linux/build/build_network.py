@@ -124,6 +124,7 @@ def main():
     ap.add_argument('--legacy-int4', action='store_true', help='RDNA3 legacy network for unchanged golden checks')
     ap.add_argument('--performance', action='store_true')
     ap.add_argument('--ultra', action='store_true')
+    ap.add_argument('--ultra-f16-widths', type=int, choices=(64,128,256), nargs='+', default=[])
     ap.add_argument('--optimized', action='store_true')
     ap.add_argument('--experimental', action='store_true')
     ap.add_argument('--profile', choices=PROFILES,
@@ -133,6 +134,8 @@ def main():
     ap.add_argument('--out', type=Path)
     ap.add_argument('--check', type=Path)
     a = ap.parse_args()
+    if a.ultra_f16_widths and (a.arch != 'rdna3' or not (a.ultra or a.network == 'CC_SILVER_AARDWOLD_OPTIMIZED-ultra')):
+        ap.error('--ultra-f16-widths requires RDNA3 Silver Ultra')
     if a.profile not in PROFILES:
         ap.error('unknown NR_SHADER_PROFILE: ' + a.profile)
     if a.profile != 'generic' and a.arch != 'rdna3':
@@ -163,6 +166,10 @@ def main():
         table['markers'].update(i4.get('markers', {}))
     if a.profile != 'generic':
         apply_profile(table, profile_changes(a.arch, a.profile))
+    for entry in table['pipelines'].values():
+        if entry['source'] == 'fswin_t.comp' and any(f'NR_C={w}' in entry['defines'] for w in a.ultra_f16_widths):
+            entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_QUANT_F16_ONLY=')]
+            entry['defines'].append('NR_QUANT_F16_ONLY=1')
     suffix = '' if a.profile == 'generic' else '-' + a.profile
     out = a.out or R / 'build/linux' / a.arch / ((f'network-{overlay}' if overlay else 'network') + suffix)
     if out.exists():

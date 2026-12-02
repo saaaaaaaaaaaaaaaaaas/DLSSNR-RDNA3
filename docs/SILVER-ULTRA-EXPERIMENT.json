@@ -1,0 +1,1028 @@
+{
+  "source_id": "1509b06c79ceeda15061ce287a45ca072475d5f8",
+  "date": "2026-11-28",
+  "gpu": "AMD Ryzen Z1 Extreme / RADV PHOENIX",
+  "driver": "Mesa 26.2.6-arch3.1",
+  "experimental": true,
+  "selected_method": "retain saturated FP16 at software FP8 rounding boundaries; existing Ultra INT4 layers retained; no new weights",
+  "timing": {
+    "720p": {
+      "baseline": {
+        "median_ms": 74.693,
+        "min_ms": 74.688,
+        "max_ms": 74.733,
+        "reduction_pct": 0.0,
+        "deterministic": true,
+        "gpu_mhz": [
+          1686.0,
+          1686.0,
+          1686.0
+        ],
+        "warmup": 8,
+        "repeats": 20,
+        "rounds": 3
+      },
+      "conservative": {
+        "median_ms": 72.815,
+        "min_ms": 72.717,
+        "max_ms": 72.884,
+        "reduction_pct": 2.514291834576199,
+        "deterministic": true,
+        "gpu_mhz": [
+          1686.0,
+          1686.0,
+          1686.0
+        ],
+        "warmup": 8,
+        "repeats": 20,
+        "rounds": 3
+      },
+      "wide": {
+        "median_ms": 71.967,
+        "min_ms": 71.922,
+        "max_ms": 71.997,
+        "reduction_pct": 3.649605719411453,
+        "deterministic": true,
+        "gpu_mhz": [
+          1686.0,
+          1686.0,
+          1686.0
+        ],
+        "warmup": 8,
+        "repeats": 20,
+        "rounds": 3
+      }
+    },
+    "1080p": {
+      "baseline": {
+        "median_ms": 156.722,
+        "min_ms": 156.438,
+        "max_ms": 156.742,
+        "reduction_pct": 0.0,
+        "deterministic": true,
+        "gpu_mhz": [
+          1686.0,
+          1686.0,
+          1686.0
+        ],
+        "warmup": 8,
+        "repeats": 20,
+        "rounds": 3
+      },
+      "conservative": {
+        "median_ms": 152.728,
+        "min_ms": 152.436,
+        "max_ms": 152.779,
+        "reduction_pct": 2.548461607177044,
+        "deterministic": true,
+        "gpu_mhz": [
+          1686.0,
+          1686.0,
+          1686.0
+        ],
+        "warmup": 8,
+        "repeats": 20,
+        "rounds": 3
+      },
+      "wide": {
+        "median_ms": 150.669,
+        "min_ms": 150.603,
+        "max_ms": 150.732,
+        "reduction_pct": 3.8622529064202826,
+        "deterministic": true,
+        "gpu_mhz": [
+          1686.0,
+          1686.0,
+          1686.0
+        ],
+        "warmup": 8,
+        "repeats": 20,
+        "rounds": 3
+      }
+    }
+  },
+  "quality": {
+    "1080p-wide": {
+      "rgb_rmse": 0.005090168115963436,
+      "rgb_max_abs": 0.05486765503883362,
+      "rgb_psnr_db": 45.86535747456335,
+      "display_psnr_db": 45.4608074687829,
+      "display_ssim": 0.9975484341276281,
+      "baseline_case": "ultra_baseline",
+      "candidate_case": "ultra_f16_wide",
+      "extent": [
+        1920,
+        1080
+      ],
+      "baseline_output_sha256": "f8c66cbd3bcb006646354437f16ed0a69b60460406dadad34282e0d63eb51c03",
+      "candidate_output_sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+      "alpha_equal": true,
+      "nvidia_reference": "/home/bozo/Projects/DLSSNR-RDNA3-Quant-Bench/docs/ngx-verification/310.8.0/single-frame-outputs/1920x1080_nvidia.png",
+      "baseline_psnr_nvidia_db": 41.63024800891964,
+      "candidate_psnr_nvidia_db": 41.031233917941854,
+      "baseline_ssim_nvidia": 0.9945388766677974,
+      "candidate_ssim_nvidia": 0.9945838175484276,
+      "crops": [
+        {
+          "label": "Character",
+          "native_box": [
+            788,
+            411,
+            1133,
+            756
+          ]
+        },
+        {
+          "label": "Rock texture",
+          "native_box": [
+            404,
+            227,
+            749,
+            572
+          ]
+        },
+        {
+          "label": "Wood detail",
+          "native_box": [
+            1325,
+            530,
+            1670,
+            875
+          ]
+        },
+        {
+          "label": "Sky gradients",
+          "native_box": [
+            1037,
+            0,
+            1382,
+            345
+          ]
+        },
+        {
+          "label": "Highest error crop (automatic)",
+          "native_box": [
+            1376,
+            516,
+            1721,
+            861
+          ]
+        }
+      ]
+    },
+    "1080p-conservative": {
+      "rgb_rmse": 0.0044288321125035375,
+      "rgb_max_abs": 0.05120524764060974,
+      "rgb_psnr_db": 47.07421565145207,
+      "display_psnr_db": 46.54211290797388,
+      "display_ssim": 0.9977636240717508,
+      "baseline_case": "ultra_baseline",
+      "candidate_case": "ultra_f16_mid",
+      "extent": [
+        1920,
+        1080
+      ],
+      "baseline_output_sha256": "f8c66cbd3bcb006646354437f16ed0a69b60460406dadad34282e0d63eb51c03",
+      "candidate_output_sha256": "16d34892d20b72c83c8ae065c9e15db2877aa65c08f8cd068ae06e5ccbb9c5ee",
+      "alpha_equal": true,
+      "nvidia_reference": "/home/bozo/Projects/DLSSNR-RDNA3-Quant-Bench/docs/ngx-verification/310.8.0/single-frame-outputs/1920x1080_nvidia.png",
+      "baseline_psnr_nvidia_db": 41.63024800891964,
+      "candidate_psnr_nvidia_db": 41.477354873665114,
+      "baseline_ssim_nvidia": 0.9945388766677974,
+      "candidate_ssim_nvidia": 0.994684711053884,
+      "crops": [
+        {
+          "label": "Character",
+          "native_box": [
+            788,
+            411,
+            1133,
+            756
+          ]
+        },
+        {
+          "label": "Rock texture",
+          "native_box": [
+            404,
+            227,
+            749,
+            572
+          ]
+        },
+        {
+          "label": "Wood detail",
+          "native_box": [
+            1325,
+            530,
+            1670,
+            875
+          ]
+        },
+        {
+          "label": "Sky gradients",
+          "native_box": [
+            1037,
+            0,
+            1382,
+            345
+          ]
+        },
+        {
+          "label": "Highest error crop (automatic)",
+          "native_box": [
+            860,
+            516,
+            1205,
+            861
+          ]
+        }
+      ]
+    },
+    "720p-wide": {
+      "rgb_rmse": 0.005123512129402569,
+      "rgb_max_abs": 0.05059492588043213,
+      "rgb_psnr_db": 45.80864462614973,
+      "display_psnr_db": 45.40436624102635,
+      "display_ssim": 0.9975795443014593,
+      "baseline_case": "ultra_baseline",
+      "candidate_case": "f16_c64_c128_c256",
+      "extent": [
+        1280,
+        720
+      ],
+      "baseline_output_sha256": "8cbc5ead92767f883e42f465d923e9d09c19e6d464bee4efa791cd33552b5164",
+      "candidate_output_sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+      "alpha_equal": true,
+      "crops": [
+        {
+          "label": "Character",
+          "native_box": [
+            525,
+            274,
+            755,
+            504
+          ]
+        },
+        {
+          "label": "Rock texture",
+          "native_box": [
+            269,
+            151,
+            499,
+            381
+          ]
+        },
+        {
+          "label": "Wood detail",
+          "native_box": [
+            883,
+            353,
+            1113,
+            583
+          ]
+        },
+        {
+          "label": "Sky gradients",
+          "native_box": [
+            691,
+            0,
+            921,
+            230
+          ]
+        },
+        {
+          "label": "Highest error crop (automatic)",
+          "native_box": [
+            114,
+            0,
+            344,
+            230
+          ]
+        }
+      ]
+    },
+    "witcher-wide": {
+      "rgb_rmse": 0.0035928616289136054,
+      "rgb_max_abs": 0.08233517408370972,
+      "rgb_psnr_db": 48.89119016721484,
+      "display_psnr_db": 48.15724122247035,
+      "display_ssim": 0.9948749382862664,
+      "baseline_case": "ultra_baseline",
+      "candidate_case": "ultra_f16_wide",
+      "extent": [
+        1920,
+        1080
+      ],
+      "baseline_output_sha256": "b2a3aa0d30a111e113259b73a0e264b6b798cff2318c70ba3cb0517fb9b15a81",
+      "candidate_output_sha256": "95abe4bb822338f120bc2d2719b7268b9593e27255af57497acc69015177f089",
+      "alpha_equal": true,
+      "crops": [
+        {
+          "label": "Character",
+          "native_box": [
+            788,
+            411,
+            1133,
+            756
+          ]
+        },
+        {
+          "label": "Rock texture",
+          "native_box": [
+            404,
+            227,
+            749,
+            572
+          ]
+        },
+        {
+          "label": "Wood detail",
+          "native_box": [
+            1325,
+            530,
+            1670,
+            875
+          ]
+        },
+        {
+          "label": "Sky gradients",
+          "native_box": [
+            1037,
+            0,
+            1382,
+            345
+          ]
+        },
+        {
+          "label": "Highest error crop (automatic)",
+          "native_box": [
+            602,
+            0,
+            947,
+            345
+          ]
+        }
+      ]
+    },
+    "witcher-conservative": {
+      "rgb_rmse": 0.003275585411365383,
+      "rgb_max_abs": 0.05549657344818115,
+      "rgb_psnr_db": 49.694221435854004,
+      "display_psnr_db": 48.82210758782349,
+      "display_ssim": 0.9952030307109715,
+      "baseline_case": "ultra_baseline",
+      "candidate_case": "ultra_f16_mid",
+      "extent": [
+        1920,
+        1080
+      ],
+      "baseline_output_sha256": "b2a3aa0d30a111e113259b73a0e264b6b798cff2318c70ba3cb0517fb9b15a81",
+      "candidate_output_sha256": "782e7fb429288779260ac665320de2d1dd7ae7a60fd20c2e39e6aa1dec948549",
+      "alpha_equal": true,
+      "crops": [
+        {
+          "label": "Character",
+          "native_box": [
+            788,
+            411,
+            1133,
+            756
+          ]
+        },
+        {
+          "label": "Rock texture",
+          "native_box": [
+            404,
+            227,
+            749,
+            572
+          ]
+        },
+        {
+          "label": "Wood detail",
+          "native_box": [
+            1325,
+            530,
+            1670,
+            875
+          ]
+        },
+        {
+          "label": "Sky gradients",
+          "native_box": [
+            1037,
+            0,
+            1382,
+            345
+          ]
+        },
+        {
+          "label": "Highest error crop (automatic)",
+          "native_box": [
+            602,
+            258,
+            947,
+            603
+          ]
+        }
+      ]
+    },
+    "rejected-int4": {
+      "rgb_rmse": 0.021834112043641326,
+      "rgb_max_abs": 0.11721378564834595,
+      "rgb_psnr_db": 33.217289308091374,
+      "display_psnr_db": 33.19538745359643,
+      "display_ssim": 0.9920256359626207,
+      "baseline_case": "ultra_baseline",
+      "candidate_case": "int4_encoder64_128",
+      "extent": [
+        1280,
+        720
+      ],
+      "baseline_output_sha256": "8cbc5ead92767f883e42f465d923e9d09c19e6d464bee4efa791cd33552b5164",
+      "candidate_output_sha256": "0dd5e437887f1c8b2cd2150990292c651911d5788d9c0c1173d3103dd15c744e",
+      "alpha_equal": true,
+      "crops": [
+        {
+          "label": "Character",
+          "native_box": [
+            525,
+            274,
+            755,
+            504
+          ]
+        },
+        {
+          "label": "Rock texture",
+          "native_box": [
+            269,
+            151,
+            499,
+            381
+          ]
+        },
+        {
+          "label": "Wood detail",
+          "native_box": [
+            883,
+            353,
+            1113,
+            583
+          ]
+        },
+        {
+          "label": "Sky gradients",
+          "native_box": [
+            691,
+            0,
+            921,
+            230
+          ]
+        },
+        {
+          "label": "Highest error crop (automatic)",
+          "native_box": [
+            114,
+            0,
+            344,
+            230
+          ]
+        }
+      ]
+    }
+  },
+  "rejected_int4": {
+    "int4_encoder128": {
+      "median_ms": 74.622,
+      "min_ms": 74.588,
+      "max_ms": 74.864,
+      "exact": false,
+      "deterministic": true,
+      "quality": {
+        "rgb_rmse": 0.00799963327419923,
+        "rgb_max_abs": 0.07416820526123047,
+        "rgb_psnr_db": 41.93859843676666,
+        "display_psnr_db": 41.76632516291899
+      }
+    },
+    "int4_encoder64_128": {
+      "median_ms": 75.397,
+      "min_ms": 75.356,
+      "max_ms": 75.422,
+      "exact": false,
+      "deterministic": true,
+      "quality": {
+        "rgb_rmse": 0.021834112043641326,
+        "rgb_max_abs": 0.11721378564834595,
+        "rgb_psnr_db": 33.217289308091374,
+        "display_psnr_db": 33.19538745359643
+      }
+    }
+  },
+  "motion": {
+    "1": {
+      "frames": [
+        {
+          "frame": 0,
+          "rmse": 0.004659812065330665,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 46.632631969357575
+        },
+        {
+          "frame": 1,
+          "rmse": 0.004881994559181109,
+          "max_abs": 0.01568627450980392,
+          "psnr_db": 46.22805417850334,
+          "delta_change_rmse": 0.0025753788699764157
+        },
+        {
+          "frame": 2,
+          "rmse": 0.005243316130848465,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 45.60787913890085,
+          "delta_change_rmse": 0.002834633753834192
+        },
+        {
+          "frame": 3,
+          "rmse": 0.004418074242307078,
+          "max_abs": 0.01568627450980392,
+          "psnr_db": 47.09533980843438,
+          "delta_change_rmse": 0.0035538683540953736
+        },
+        {
+          "frame": 4,
+          "rmse": 0.004367931097196838,
+          "max_abs": 0.03529411764705882,
+          "psnr_db": 47.19448442228993,
+          "delta_change_rmse": 0.0027851729383512485
+        },
+        {
+          "frame": 5,
+          "rmse": 0.004200877326632166,
+          "max_abs": 0.01568627450980392,
+          "psnr_db": 47.5332000095382,
+          "delta_change_rmse": 0.002694076466732279
+        },
+        {
+          "frame": 6,
+          "rmse": 0.0036137872210191897,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 48.840748443679274,
+          "delta_change_rmse": 0.0028831613302287753
+        },
+        {
+          "frame": 7,
+          "rmse": 0.003806087786013146,
+          "max_abs": 0.01568627450980392,
+          "psnr_db": 48.39042398182377,
+          "delta_change_rmse": 0.0027046967290834676
+        },
+        {
+          "frame": 8,
+          "rmse": 0.003648132738514584,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 48.75858736215947,
+          "delta_change_rmse": 0.003707464369743035
+        },
+        {
+          "frame": 9,
+          "rmse": 0.0033933860656517093,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 49.38733455691118,
+          "delta_change_rmse": 0.0032894007526129325
+        },
+        {
+          "frame": 10,
+          "rmse": 0.0031490020119682286,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 50.036541237657055,
+          "delta_change_rmse": 0.003188588484377522
+        },
+        {
+          "frame": 11,
+          "rmse": 0.0030506693482199644,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 50.31209723047138,
+          "delta_change_rmse": 0.0028880150789602865
+        },
+        {
+          "frame": 12,
+          "rmse": 0.0030662661941549744,
+          "max_abs": 0.043137254901960784,
+          "psnr_db": 50.26780290199849,
+          "delta_change_rmse": 0.003012849178201534
+        },
+        {
+          "frame": 13,
+          "rmse": 0.003005766217655586,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 50.44089601942969,
+          "delta_change_rmse": 0.004189599519867076
+        },
+        {
+          "frame": 14,
+          "rmse": 0.003859064108774841,
+          "max_abs": 0.0392156862745098,
+          "psnr_db": 48.27036013286909,
+          "delta_change_rmse": 0.0029828355662750937
+        },
+        {
+          "frame": 15,
+          "rmse": 0.004465863938904251,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 47.00189025351925,
+          "delta_change_rmse": 0.002830918702825851
+        },
+        {
+          "frame": 16,
+          "rmse": 0.005214675855354569,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 45.65545364352572,
+          "delta_change_rmse": 0.0027735534327638306
+        },
+        {
+          "frame": 17,
+          "rmse": 0.005235275163228385,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 45.621209742047846,
+          "delta_change_rmse": 0.0030239833394786237
+        },
+        {
+          "frame": 18,
+          "rmse": 0.004439097229462853,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 47.05410685053231,
+          "delta_change_rmse": 0.003199994204058003
+        },
+        {
+          "frame": 19,
+          "rmse": 0.0052548665643893985,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 45.588766148700046,
+          "delta_change_rmse": 0.0029360089862887047
+        },
+        {
+          "frame": 20,
+          "rmse": 0.005748612019294395,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 44.80874002838669,
+          "delta_change_rmse": 0.0024507715960447253
+        },
+        {
+          "frame": 21,
+          "rmse": 0.006277581642411679,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 44.04415260816439,
+          "delta_change_rmse": 0.0023523784805866
+        },
+        {
+          "frame": 22,
+          "rmse": 0.0059579440920726435,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 44.49807152835527,
+          "delta_change_rmse": 0.0021614997688644273
+        },
+        {
+          "frame": 23,
+          "rmse": 0.006581166764652422,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 43.63394208355729,
+          "delta_change_rmse": 0.00296314567951937
+        }
+      ],
+      "cadence": {
+        "baseline": {
+          "full": 0,
+          "reconstructed": 0,
+          "unexpected": 0
+        },
+        "candidate": {
+          "full": 0,
+          "reconstructed": 0,
+          "unexpected": 0
+        }
+      },
+      "alpha_exact": true,
+      "mean_rgb_rmse": 0.004480802099301631,
+      "minimum_psnr_db": 43.63394208355729
+    },
+    "2": {
+      "frames": [
+        {
+          "frame": 0,
+          "rmse": 0.004659105353832167,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 46.63394937948528
+        },
+        {
+          "frame": 1,
+          "rmse": 0.004660117637109732,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 46.632062402239534,
+          "delta_change_rmse": 0.0008007647426297312
+        },
+        {
+          "frame": 2,
+          "rmse": 0.004325106606934469,
+          "max_abs": 0.01568627450980392,
+          "psnr_db": 47.28006366810924,
+          "delta_change_rmse": 0.0026331028860762987
+        },
+        {
+          "frame": 3,
+          "rmse": 0.0042646067568342955,
+          "max_abs": 0.011764705882352941,
+          "psnr_db": 47.402420186579626,
+          "delta_change_rmse": 0.0024700916132945885
+        },
+        {
+          "frame": 4,
+          "rmse": 0.00388059568661008,
+          "max_abs": 0.01568627450980392,
+          "psnr_db": 48.22203206775146,
+          "delta_change_rmse": 0.0026405029901751262
+        },
+        {
+          "frame": 5,
+          "rmse": 0.003803169659119833,
+          "max_abs": 0.01568627450980392,
+          "psnr_db": 48.397086006225095,
+          "delta_change_rmse": 0.0024107399252213542
+        },
+        {
+          "frame": 6,
+          "rmse": 0.0035121217745432477,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 49.08860868734997,
+          "delta_change_rmse": 0.0024855988377074476
+        },
+        {
+          "frame": 7,
+          "rmse": 0.003445330311105897,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 49.255382700591,
+          "delta_change_rmse": 0.0023841002256254637
+        },
+        {
+          "frame": 8,
+          "rmse": 0.0021457759553521532,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 53.368312510717246,
+          "delta_change_rmse": 0.003523834655953799
+        },
+        {
+          "frame": 9,
+          "rmse": 0.0019775348877517523,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 54.07751691843207,
+          "delta_change_rmse": 0.0025040771927646245
+        },
+        {
+          "frame": 10,
+          "rmse": 0.0022760368499730502,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 52.856414216273954,
+          "delta_change_rmse": 0.002675139026507036
+        },
+        {
+          "frame": 11,
+          "rmse": 0.002205362845304809,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 53.130398928915135,
+          "delta_change_rmse": 0.0027005763958262673
+        },
+        {
+          "frame": 12,
+          "rmse": 0.0026335126710471035,
+          "max_abs": 0.03529411764705882,
+          "psnr_db": 51.58929175419836,
+          "delta_change_rmse": 0.002843207684500666
+        },
+        {
+          "frame": 13,
+          "rmse": 0.0,
+          "max_abs": 0.0,
+          "psnr_db": null,
+          "delta_change_rmse": 0.0026335126710471035
+        },
+        {
+          "frame": 14,
+          "rmse": 0.0038893723038550196,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 48.20240965455738,
+          "delta_change_rmse": 0.0038893723038550196
+        },
+        {
+          "frame": 15,
+          "rmse": 0.00384596292550082,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 48.2998981322057,
+          "delta_change_rmse": 0.002306440703152818
+        },
+        {
+          "frame": 16,
+          "rmse": 0.0053575526095917675,
+          "max_abs": 0.023529411764705882,
+          "psnr_db": 45.42067111242088,
+          "delta_change_rmse": 0.004424907801051015
+        },
+        {
+          "frame": 17,
+          "rmse": 0.006718197082706942,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 43.4549451998941,
+          "delta_change_rmse": 0.002979182097978638
+        },
+        {
+          "frame": 18,
+          "rmse": 0.008137818137667513,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 41.78984039801052,
+          "delta_change_rmse": 0.003309284106840176
+        },
+        {
+          "frame": 19,
+          "rmse": 0.008206767462800107,
+          "max_abs": 0.027450980392156862,
+          "psnr_db": 41.716557441084234,
+          "delta_change_rmse": 0.000772062425784959
+        },
+        {
+          "frame": 20,
+          "rmse": 0.005673449526769475,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 44.923056088758855,
+          "delta_change_rmse": 0.003442930400045702
+        },
+        {
+          "frame": 21,
+          "rmse": 0.004363902606885166,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 47.20249901027308,
+          "delta_change_rmse": 0.0024432703715231516
+        },
+        {
+          "frame": 22,
+          "rmse": 0.004800778079454302,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 46.37376738486991,
+          "delta_change_rmse": 0.001931188912598865
+        },
+        {
+          "frame": 23,
+          "rmse": 0.005101581781279304,
+          "max_abs": 0.0196078431372549,
+          "psnr_db": 45.845902939327715,
+          "delta_change_rmse": 0.0014703991042747137
+        }
+      ],
+      "cadence": {
+        "baseline": {
+          "full": 12,
+          "reconstructed": 12,
+          "unexpected": 0
+        },
+        "candidate": {
+          "full": 12,
+          "reconstructed": 12,
+          "unexpected": 0
+        }
+      },
+      "alpha_exact": true,
+      "mean_rgb_rmse": 0.0041618233130012085,
+      "minimum_psnr_db": 41.716557441084234
+    }
+  },
+  "baseline_regression": {
+    "1080p": {
+      "exact": true,
+      "before": "f2f845e83bba073cf1f3fb16878524c84b48e973288e55a257b7e591748a6170",
+      "after": "f2f845e83bba073cf1f3fb16878524c84b48e973288e55a257b7e591748a6170"
+    },
+    "1440p": {
+      "exact": true,
+      "before": "5900c16caf4f721e25929d965e4942bf7afa99a9c69752ab9ae18ddf6b43c1a3",
+      "after": "5900c16caf4f721e25929d965e4942bf7afa99a9c69752ab9ae18ddf6b43c1a3"
+    },
+    "4k": {
+      "exact": true,
+      "before": "1065d74b419117833cb3266560a4fea65062a378027f624f24559eef5520b419",
+      "after": "1065d74b419117833cb3266560a4fea65062a378027f624f24559eef5520b419"
+    }
+  },
+  "int4_decoder_validation": {
+    "b5l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        256,
+        64
+      ]
+    },
+    "b6l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        256,
+        64
+      ]
+    },
+    "b7l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        256,
+        64
+      ]
+    },
+    "b8l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        256,
+        64
+      ]
+    },
+    "b9l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        512,
+        128
+      ]
+    },
+    "b10l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        512,
+        128
+      ]
+    },
+    "b11l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        512,
+        128
+      ]
+    },
+    "b12l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        512,
+        128
+      ]
+    },
+    "b13l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        512,
+        128
+      ]
+    },
+    "b14l0.ex": {
+      "quantized_weights_exact": true,
+      "scales_exact": true,
+      "shape": [
+        512,
+        128
+      ]
+    }
+  },
+  "control_suite": "Existing stored-golden 1080p mismatch before and after; all three actual before/after frame outputs EXACT, per-layer hashes identical, exhaustive quantizer tests and WMMA test pass.",
+  "aborted_diagnostic": "NR_STRAG_PCT_ENV=0 did not finish warmup; own process terminated; no timing used; GPU compute probe passed afterwards.",
+  "git_status": "Shared Git administrative directory unavailable; preserve selected and research source patches instead of claiming a commit or push.",
+  "limitations": [
+    "No live game/Proton benchmark; timings are one complete neural pass at the stated extent.",
+    "Static output differs from Ultra; no independent quality acceptance is claimed.",
+    "Wide has 0.60 dB lower PSNR to NVIDIA on the matching Tomb Raider frame; conservative has 0.15 dB lower PSNR.",
+    "The rejected INT4 fit uses one calibration image; it is not a conclusion about every possible INT4 implementation."
+  ],
+  "selected_build": [
+    "python3",
+    "linux/build/build_network.py",
+    "rdna3",
+    "--ultra",
+    "--profile",
+    "z1-extreme-turbo",
+    "--ultra-f16-widths",
+    "64",
+    "128",
+    "256"
+  ],
+  "conservative_build": [
+    "python3",
+    "linux/build/build_network.py",
+    "rdna3",
+    "--ultra",
+    "--profile",
+    "z1-extreme-turbo",
+    "--ultra-f16-widths",
+    "64",
+    "128"
+  ],
+  "private_weights_unchanged_sha256": "6503c904f37f3081186078df68ccca766b5dc73fbab47771414af7f4ce6fba6e"
+}

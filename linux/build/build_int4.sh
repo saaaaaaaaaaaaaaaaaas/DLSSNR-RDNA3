@@ -33,6 +33,10 @@ networks+=(CC_SMALL_FP8_OPTIMIZED-ultra)
 for n in "${networks[@]}"; do
     python3 linux/build/build_network.py "$NR_GPU_ARCH" --network "$n" --out "$out/network-$n" > /dev/null
 done
+if [[ "$NR_GPU_ARCH" == rdna3 && "${NR_SHADER_PROFILE:-}" == z1-extreme-turbo ]]; then
+    python3 linux/build/build_network.py rdna3 --network CC_SILVER_AARDWOLD_OPTIMIZED-ultra --ultra-f16-widths 64 128 --out "$out/silver-conservative" > /dev/null
+    python3 linux/build/build_network.py rdna3 --network CC_SILVER_AARDWOLD_OPTIMIZED-ultra --ultra-f16-widths 64 128 256 --out "$out/silver-wide" > /dev/null
+fi
 
 python3 linux/build/generate_device_chain.py toolchain/Vulkan-Headers "$out/gen/nr_device_chain_sizes.hpp" > /dev/null
 g++ -std=c++17 -O2 -fPIC -shared -Wl,-Bsymbolic -Wl,-z,defs -static-libstdc++ -static-libgcc \
