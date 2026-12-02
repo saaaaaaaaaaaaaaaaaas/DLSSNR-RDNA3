@@ -33,6 +33,7 @@
 // dlssnr-amd\, dlssnr-amd.log, control.bin for NR Control).
 #include "nr_path_win.hpp"
 #include "MinHook.h"
+#include "nr_pe_dxgi_factories.hpp"
 #include "nr_asi_wilsjo2.hpp"
 #include "nr_device_features.hpp"
 #include "nr_dlssnr_model.hpp"
@@ -4035,44 +4036,19 @@ void adopt_factory(void* factory) {
         f2->Release();
     }
 }
-using CreateFactoryFn = HRESULT(WINAPI*)(REFIID, void**);
-using CreateFactory2Fn = HRESULT(WINAPI*)(UINT, REFIID, void**);
-CreateFactoryFn real_create_factory = nullptr, real_create_factory1 = nullptr;
-CreateFactory2Fn real_create_factory2 = nullptr;
-HRESULT WINAPI hk_create_factory(REFIID riid, void** out) {
-    const HRESULT hr = real_create_factory(riid, out);
-    if (SUCCEEDED(hr) && out && !t_creating) adopt_factory(*out);
-    return hr;
-}
-HRESULT WINAPI hk_create_factory1(REFIID riid, void** out) {
-    const HRESULT hr = real_create_factory1(riid, out);
-    if (SUCCEEDED(hr) && out && !t_creating) adopt_factory(*out);
-    return hr;
-}
-HRESULT WINAPI hk_create_factory2(UINT flags, REFIID riid, void** out) {
-    const HRESULT hr = real_create_factory2(flags, riid, out);
-    if (SUCCEEDED(hr) && out && !t_creating) adopt_factory(*out);
-    return hr;
-}
-
-// From InitializeASI: the factory creation of the dxgi.dll the game loads (OptiScaler itself when it is dxgi.dll).
+// Observe the game's proxy and the loaded system DXGI underneath it. The latter
+// makes the actual swap chains seen by NR Control's system Present hook.
 void hook_game_dxgi() {
-    HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
-    if (!dxgi) {
+    HMODULE game = GetModuleHandleW(L"dxgi.dll");
+    HMODULE system = nr::pe::dxgi::loaded_system_dxgi();
+    if (!game && !system) {
         log("[nr] Present layers: no dxgi.dll loaded with OptiScaler; they run under OptiScaler's Present (after its "
             "frame generation)");
         return;
     }
-    const std::pair<const char*, std::pair<void*, void**>> entries[] = {
-        {"CreateDXGIFactory", {reinterpret_cast<void*>(&hk_create_factory), reinterpret_cast<void**>(&real_create_factory)}},
-        {"CreateDXGIFactory1", {reinterpret_cast<void*>(&hk_create_factory1), reinterpret_cast<void**>(&real_create_factory1)}},
-        {"CreateDXGIFactory2", {reinterpret_cast<void*>(&hk_create_factory2), reinterpret_cast<void**>(&real_create_factory2)}}};
-    int hooked = 0;
-    for (const auto& [name, hk] : entries) {
-        void* fn = reinterpret_cast<void*>(GetProcAddress(dxgi, name));
-        if (fn && MH_CreateHook(fn, hk.first, hk.second) == MH_OK && MH_EnableHook(fn) == MH_OK) ++hooked;
-    }
-    log("[nr] Present layers: %d of 3 DXGI factory entry points hooked in the game's dxgi.dll", hooked);
+    const auto hooked = nr::pe::dxgi::hook_factories(game, system, [](IUnknown* factory) { adopt_factory(factory); });
+    log("[nr] Present layers: %d of 3 DXGI factory entry points hooked in the game's dxgi.dll; "
+        "%d of 3 in system DXGI%s", hooked.game, hooked.system, game == system ? " (same module)" : "");
 }
 
 // ---- a game's own frame generation: the swap chain the game presents to is the frame-generation library's proxy ----

@@ -1,0 +1,4 @@
+EXPORTS
+    CreateDXGIFactory=FakeFactory
+    CreateDXGIFactory1=FakeFactory
+    CreateDXGIFactory2=FakeFactory2
