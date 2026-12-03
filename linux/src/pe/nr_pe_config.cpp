@@ -2041,8 +2041,13 @@ int NetworkSwitch::fallback(int n) const {
         {nr::kSilverAardwoldOptimized, nr::kSilverAardwoldOptimizedFp8, nr::kSilverAardwold, nr::kSmallFp8},   // kSilverAardwoldOptimizedPerformance
         {nr::kSilverAardwoldOptimizedPerformance, nr::kSilverAardwoldOptimized, nr::kSilverAardwoldOptimizedFp8, nr::kSilverAardwold},  // kSilverAardwoldOptimizedUltra
         {nr::kSmallFp8Optimized, nr::kSmallFp8, nr::kSilverAardwold, nr::kSilverAardwoldOptimizedFp8},        // kSmallFp8OptimizedPerformance
-        {nr::kSmallFp8OptimizedPerformance, nr::kSmallFp8Optimized, nr::kSmallFp8, nr::kSilverAardwold}};     // kSmallFp8OptimizedUltra
+        {nr::kSmallFp8OptimizedPerformance, nr::kSmallFp8Optimized, nr::kSmallFp8, nr::kSilverAardwold},     // kSmallFp8OptimizedUltra
+#if NR_ARCH_RDNA3
+        {nr::kSmallFp8, nr::kSmallFp8Optimized, nr::kSilverAardwold, nr::kSilverAardwoldOptimizedFp8},      // kSmallFp8Experimental
+#endif
+    };
     for (int c : order[n]) if (available(c)) return c;
+    for (int c : nr::kNetworkOrder) if (available(c)) return c;
     return n;
 }
 
@@ -2164,13 +2169,14 @@ int NetworkSwitch::frame(const std::string& ini) {
                 file_.hotkey.empty() ? "" : (", Hotkey " + file_.hotkey + " cycles through the networks").c_str());
         } else if (changed && file_.model != want_) {
             // Model changed in the file while the game runs (NR Control, or edited): switch as the hotkey does
-            if (available(file_.model)) {
-                want_ = file_.model;
-                log("[nr] network %s (dlssnr-amd.ini)", nr::network_label(want_));
-                if (file_.sound) play_network_cue(want_);
-            } else {
+            if (!available(file_.model))
                 log("[nr] dlssnr-amd.ini asks for %s, not available in this run: %s", nr::network_label(file_.model),
                     reason_[file_.model].c_str());
+            const int next = available(file_.model) ? file_.model : fallback(file_.model);
+            if (next != want_) {
+                want_ = next;
+                log("[nr] network %s (dlssnr-amd.ini)", nr::network_label(want_));
+                if (file_.sound) play_network_cue(want_);
             }
         }
         if (file_.hotkey != key_text_) {

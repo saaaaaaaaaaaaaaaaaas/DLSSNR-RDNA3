@@ -55,10 +55,16 @@ struct HostMemoryError : std::bad_alloc {
     const char* what() const noexcept override { return text.c_str(); }
 };
 
+// A lost device cannot be recovered by choosing another network on that device.
+struct DeviceLostError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 inline void check(VkResult r, const char* what) {
     if (r == VK_SUCCESS) return;
     std::string text = std::string(what) + ": VkResult=" + std::to_string(r);
     if (r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_MEMORY_MAP_FAILED) throw HostMemoryError(std::move(text));
+    if (r == VK_ERROR_DEVICE_LOST) throw DeviceLostError(std::move(text));
     throw std::runtime_error(text);
 }
 #define NRVK_CHECK(expr) ::nrvk::check((expr), #expr)

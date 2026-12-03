@@ -563,7 +563,7 @@ static I4Mat i4_obtain(const std::string& prefix, const std::vector<uint8_t>& ws
     if (const I4Store* st = i4_store()) {
         const auto it = st->entries.find(std::filesystem::path(prefix).filename().string());
         if (it == st->entries.end() || it->second.N != N || it->second.K4 != K4 || it->second.key != i4_key(wsel, aqb, N, K4, B))
-            throw std::runtime_error("int4 weights: " + std::filesystem::path(prefix).filename().string() + " is not in CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin or was made from another model");
+            throw std::runtime_error("int4 weights: " + std::filesystem::path(prefix).filename().string() + " is not in " + st->path + " or was made from another model");
         std::vector<uint8_t> nib(size_t(N) * K4 / 2);
         r.sc.resize(size_t(N) * 8);
         std::ifstream f(nr::u8::path(st->path), std::ios::binary);

@@ -953,6 +953,26 @@ inline bool layer_shown(const nr::ini_edit::Ini& ini, int n) {
     return n == first;
 }
 
+// With Layers off the Network page edits the one active NR. A retained per-layer
+// override must not make its model selector appear to accept changes it ignores.
+inline int network_page_model(const nr::ini_edit::Ini& ini) {
+    if (!layers_on(ini))
+        for (const std::string& sec : ini.sections())
+            if (layer_shown(ini, layer_section_number(sec))) {
+                const int n = nr::network_choice(ini.get(sec, "Network", ""));
+                if (n >= 0) return n;
+            }
+    return std::max(0, nr::network_choice(ini.get("Network", "Model", "CC_SMALL_FP8")));
+}
+inline void select_network_model(nr::ini_edit::Ini& ini, int model) {
+    ini.set("Network", "Model", nr::network_codename(model));
+    if (!layers_on(ini)) {
+        const auto sections = ini.sections();
+        for (const std::string& sec : sections)
+            if (layer_shown(ini, layer_section_number(sec))) ini.set(sec, "Network", "");
+    }
+}
+
 // ---- Hotkeys: every key NR reads, in one section (NR Control's and the Add-ons page's) ----------------------------
 // The keys stay in the sections that have always held them ([NRControl] MenuKey, [RenoDX] NRToggleKey /
 // NRScreenshotKey, [Preprocess] Hotkey, [Network] Hotkey, [LayerN] ToggleKey); only the menu gathers them.
@@ -1237,16 +1257,15 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
 #endif
     if (const char* e = std::getenv("NR_CONTROL_GLOBAL_OPEN")) ImGui::SetNextItemOpen(e[0] != '0');   // tests
     if (!section("Network model and options", ImGuiTreeNodeFlags_DefaultOpen)) return;
-    const int file_model = std::max(0, nr::network_choice(ini.get("Network", "Model", "CC_SMALL_FP8")));
+    const int file_model = network_page_model(ini);
     // the list has each optimized network once (kSilverAardwoldOptimized, kSmallFp8Optimized); whether it can run at all
     // is its Quality level's (the other levels have reasons of their own, under the Optimized layers combo)
     auto listed = [](int n) { return nr::network_listed(n); };
     auto why_of = [&](int n) {
         return s && s->net_known ? tr_text(s->net_why[nr::network_levelled(n) ? nr::network_with_layers(n, nr::kLayersQuality) : n]) : "";
     };
-    // The box is [Network] Model, the setting; the networks running are named beside it. A layer with a network of its
-    // own ([LayerN] Network) is not reached by [Network] Model: the box showed the network running, the layer's, and
-    // looked stuck (user 11-06)
+    // In multilayer mode, retain explicit overrides and show why a layer does not
+    // follow the global selector. Single-NR mode edits its effective model above.
     std::vector<std::pair<int, int>> own;   // the layer's number, its network
     for (const std::string& sec : ini.sections()) {
         const int n = layer_section_number(sec);
@@ -1263,7 +1282,7 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
             const char* why = why_of(n);
             const bool ok = !why[0];
             if (ImGui::Selectable(net_choice_name(n), n == shown, ok ? 0 : ImGuiSelectableFlags_Disabled))
-                ini.set("Network", "Model", nr::network_codename(n));
+                select_network_model(ini, n);
             if (!ok) {   // the reason under it, wrapped (a popup grows with its widest line)
                 ImGui::Indent();
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 26.f * ImGui::GetFontSize());
@@ -1274,7 +1293,8 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
         }
         ImGui::EndCombo();
     }
-    help("[Network] Model. CC_SMALL_FP8: 310.9.16's default network. CC_SMALL_FP8_OPTIMIZED: ours, "
+    help("With Layers off, selects the active NR model and sets its NR settings model to [Global]. "
+         "With Layers on, changes [Network] Model for layers set to [Global]. CC_SMALL_FP8: 310.9.16's default network. CC_SMALL_FP8_OPTIMIZED: ours, "
          "CC_SMALL_FP8 made faster. CC_SILVER_AARDWOLD: "
          "310.8.0's network (310.9.16's preset 1). CC_SILVER_AARDWOLD_OPTIMIZED: ours, CC_SILVER_AARDWOLD made "
          "faster, its picture very close to it. Switching builds the new network in the background; the running one "
@@ -1307,8 +1327,8 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
         if (!running.empty()) text_dim_wrapped(tr("Running: %s"), running.c_str());
     }
     for (const auto& o : own) {
-        if (one) text_dim_wrapped(tr("NR settings runs a network of its own (%s); the model here is for NR set to "
-                                     "[Global]."), net_choice_name(o.second));
+        if (one) text_dim_wrapped(tr("NR settings has its own model (%s). Selecting a model here sets it to [Global]."),
+                                 net_choice_name(o.second));
         else text_dim_wrapped(tr("Layer %d runs a network of its own (%s); the model here is for the layers set to "
                                  "[Global]."), o.first, net_choice_name(o.second));
     }

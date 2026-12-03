@@ -1238,16 +1238,16 @@ struct Session::Impl {
     uint32_t build_w{}, build_h{};
     VkFormat build_format{VK_FORMAT_UNDEFINED};
     std::unique_ptr<Runtime> built;
-    std::string build_error;
+    std::string build_error, build_fallback;
     double build_seconds{};
     // A build that ran out of *host* memory is a moment, not a verdict: the one
     // that failed did so 168 ms after a fullscreen transition, while DXVK was
     // re-making a 4K swapchain and the game was reloading into the same 2 GB.
     // The same build a few seconds later may well fit, so it is retried with a
     // backoff instead of latching `failed` and declining every frame for the
-    // rest of the session, which is what used to happen. Every other exception
-    // still latches - a device that cannot run this network will not start to.
-    bool build_oom{};
+    // rest of the session. Model/build errors disable only that choice; device
+    // loss still stops the session because no choice can run on a lost device.
+    bool build_oom{}, build_fatal{};
     unsigned oom_failures{};
     static constexpr unsigned kOomRetries = 4;
     std::chrono::steady_clock::time_point retry_at{};
@@ -2173,8 +2173,8 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
                 entry.net = net_of(*built);
                 entry.reuse = build_reuse;
                 if (entry.net != build_net) {
-                    net_switch.unavailable(build_net, built->network_note().empty() ? "could not be built (see dlssnr-amd.log)"
-                                                                                    : built->network_note());
+                    net_switch.unavailable(build_net, !build_fallback.empty() ? build_fallback
+                        : built->network_note().empty() ? "could not be built (see dlssnr-amd.log)" : built->network_note());
                     net_want = wanted_network();
                 }
                 entry.used = ++use_stamp;
@@ -2226,7 +2226,9 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
                 build_share.reset();
                 status = build_error;
                 events::note(events::kNetwork, "%s", status.c_str());
-                if (build_oom && oom_failures < kOomRetries) {
+                if (build_fatal) {
+                    failed = true;
+                } else if (build_oom && oom_failures < kOomRetries) {
                     // 4, 8, 16, 32 seconds. Long enough that the load or the
                     // resolution change that took the address space has
                     // finished, short enough that a player does not give up on
@@ -2237,11 +2239,20 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
                     events::note(events::kNetwork, "retrying the build in %u s (attempt %u of %u)", wait, oom_failures,
                         kOomRetries);
                 } else {
-                    failed = true;
+                    net_switch.unavailable(build_net, build_error);
+                    net_want = wanted_network();
+                    oom_failures = 0;
+                    retry_at = {};
                 }
                 return false;
             }
         }
+    }
+    // No usable choice remains. Keep reading settings without rebuilding the
+    // last rejected model on every frame (fallback may return that same choice).
+    if (!net_switch.available(net_want)) {
+        status = net_switch.reason(net_want);
+        return false;
     }
     if (select_runtime(w, h, format)) return true;
     // The resize path: a new frame size from a resident network or a cached plan, inside this recording.
@@ -2282,11 +2293,12 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
     // A host-memory failure is waiting out its backoff; the frame passes through
     // with the reason still in `status`, exactly as it does while a build runs.
     if (retry_at != std::chrono::steady_clock::time_point{}) {
-        if (std::chrono::steady_clock::now() < retry_at) {
+        if (net_want == build_net && std::chrono::steady_clock::now() < retry_at) {
             status = build_error;
             return false;
         }
         retry_at = {};
+        if (net_want != build_net) oom_failures = 0;
     }
     // Checked before anything is allocated, and not treated as a hard failure:
     // a smaller extent may well fit later, and a game changing resolution is
@@ -2396,8 +2408,8 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
         nr::vram::BuildScope measured_as(tag);   // its allocations, for Memory Guard's estimate (measure_build; 0: none)
         const auto t0 = std::chrono::steady_clock::now();
         std::unique_ptr<Runtime> made;
-        std::string error;
-        bool oom = false;
+        std::string error, fallback_reason;
+        bool oom = false, fatal = false;
         try {
             // The queue lock around each submit of the build, not around the
             // build: held for the whole of it, the pipeline compile (7.75 s cold
@@ -2408,6 +2420,7 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
             // which that thread owns. See QueueAccess::lock_quiet.
             if (test_fault("net_build")) throw std::runtime_error("NR_TEST_FAULT net_build");
             if (test_fault("net_oom")) throw std::bad_alloc();   // (the retried kind: 4, 8, 16, 32 s)
+            if (test_fault("net_device_lost")) nrvk::check(VK_ERROR_DEVICE_LOST, "NR_TEST_FAULT net_device_lost");
             HostDevice locked = host;
             locked.queue_lock = access_copy.lock_quiet;
             locked.queue_unlock = access_copy.unlock_quiet;
@@ -2421,7 +2434,7 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - r0).count());
             }
 #if NR_INT4
-            try {   // a build with int4 layers (Balanced, Performance) that fails (their weights file damaged, ...) gives Quality
+            try {   // incompatible custom INT4 packs fall back without losing the custom FP8 model
 #endif
             made = [&] {   // its memory under its network in NR Control's VRAM breakdown
                 nr::vram::Scope owner(nr::vram::kUnset, config_net(config));
@@ -2430,11 +2443,19 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
 #if NR_INT4
             } catch (const std::bad_alloc&) {
                 throw;   // host memory: the whole build is retried later, the same level still requested
+            } catch (const nrvk::DeviceLostError&) {
+                throw;
             } catch (const std::exception& e) {
-                if (config.network != 3 || config.layers < nr::kLayersBalanced) throw;
-                log("[nr] %s failed: %s; building it at Quality (no int4 layers)", nr::network_label(config_net(config)), e.what());
                 RuntimeConfig fallback = config;
-                fallback.layers = nr::kLayersQuality;
+                if (config.network == 3 && config.layers >= nr::kLayersBalanced)
+                    fallback.layers = nr::kLayersQuality;
+                else if (config.network == 2 && config.layers == nr::kLayersUltra)
+                    fallback.layers = nr::kLayersPerformance;
+                else throw;
+                fallback.share.reset();
+                fallback_reason = e.what();
+                log("[nr] %s failed: %s; building it at %s (no int4 layers)", nr::network_label(config_net(config)),
+                    e.what(), nr::layers_word(fallback.layers));
                 made = [&] {   // its memory under its network in NR Control's VRAM breakdown
                 nr::vram::Scope owner(nr::vram::kUnset, config_net(fallback));
                 return std::make_unique<Runtime>(locked, fallback, ControlMaskConfig{}, temporal);
@@ -2451,6 +2472,9 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
             oom = true;
             error = std::string("neural rendering unavailable: out of host memory (") + e.what() + "). " +
                     address_space_report();
+        } catch (const nrvk::DeviceLostError& e) {
+            fatal = true;
+            error = std::string("neural rendering unavailable: ") + e.what();
         } catch (const std::exception& e) {
             error = std::string("neural rendering unavailable: ") + e.what();
         }
@@ -2460,7 +2484,7 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
         std::lock_guard<std::mutex> guard(build_lock);
         std::copy(std::begin(bytes), std::end(bytes), build_bytes);
         built = std::move(made); build_error = error; build_seconds = seconds; build_done = true;
-        build_oom = oom;
+        build_fallback = fallback_reason; build_oom = oom; build_fatal = fatal;
     });
     if (net_only && runtime != nullptr) { touch_running(); return true; }   // a network switch: the running one serves until the new one is in
     return false;
