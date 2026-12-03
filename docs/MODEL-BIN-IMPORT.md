@@ -9,6 +9,8 @@ existing unpackers. Default outputs are:
 | `CC_SMALL_FP8.bin` | Imported custom weights, using the original network |
 | `CC_SMALL_FP8_OPTIMIZED.bin` | Custom/stock-fitted hybrid including `performance/` and `performance-sink/` entries |
 | `CC_SMALL_FP8_EXPERIMENTAL.bin` | Custom/stock-fitted hybrid for the legacy experimental network |
+| `CC_SMALL_FP8_OPTIMIZED_INT4.bin` | Ultra Performance's regular INT4 weights (`--int4`) |
+| `CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin` | Ultra Performance's sink INT4 weights (`--int4`) |
 
 ## Acceptance matrix
 
@@ -23,11 +25,14 @@ existing unpackers. Default outputs are:
 | Asset paths | Resolve current source, package, portable and explicit asset-root layouts | Unit tests and portable CLI run |
 | File handling | Refuse existing output and stage all model outputs together | Failure and overwrite checks |
 | Distribution | Build an archive from a model-free allowlist | Archive contents audited; private weights stay under ignored artifacts/ |
+| Ultra INT4 | Generate regular and sink packs from the imported optimized weights on the CPU | Both stock hashes, custom RTN arithmetic, model keys and portable output checked |
 
 ## Portable usage
 
-Linux and Python 3 are required. No GPU, Python packages, compiler or shader
-build is needed for conversion. Replace every `/path/to/...` with your path:
+Linux and Python 3 are required. The full portable archive's native INT4
+backend targets Linux x86-64 and is statically linked. No GPU, Python
+packages, compiler or shader build is needed for conversion. Replace every
+`/path/to/...` with your path:
 
 ```sh
 mkdir -p "/path/to/tools"
@@ -36,6 +41,7 @@ cd "/path/to/tools/dlssnr-small-model-tool"
 
 python3 model-tools/import_small_model.py "/path/to/weights-set" \
     --reference-small "/path/to/original/CC_SMALL_FP8.bin" \
+    --int4 \
     --output "/path/to/output/custom-model"
 ```
 
@@ -76,6 +82,42 @@ python3 model-tools/import_small_model.py "/path/to/new-weights.bin" \
 ```
 
 `--variants experimental` retains the previous two-output workflow.
+Omit `--int4` for FP8-only conversion. INT4 generation requires the optimized
+variant and cannot be combined with `--small-only` or experimental-only output.
+
+## Ultra Performance INT4
+
+The full portable archive contains the project's native CPU generator and
+Small Ultra calibration/contract data under `int4/`. The generator stops
+before creating a Vulkan device. The importer creates both the regular pack
+and the sink pack, checks their matrix shapes, finite scales/constants and
+payload checksums, and records the optimized source hash and model keys.
+
+For source checkouts or an FP8-only portable archive, provide a matching
+unpacked Linux package containing the generator and recovery tables:
+
+```sh
+python3 model-tools/import_small_model.py "/path/to/new-weights.bin" \
+    --reference-small "/path/to/original/CC_SMALL_FP8.bin" \
+    --int4 --int4-package "/path/to/unpacked-linux-package" \
+    --output "/path/to/output/custom-model"
+```
+
+An unchanged stock optimized model uses the original GPTQ recovery tables;
+both outputs must match the package's official SHA-256 values. Custom
+optimized weights use **RTN** (round-to-nearest) with the existing runtime
+activation quantizers and calibration means. Temporary correction tables
+select full row range, zero GPTQ corrections and zero stock learned output
+shifts. The unchanged native decoder performs the Hadamard rotation,
+quantization, folded constants and model-key calculation. Original tables
+are preserved.
+
+GPTQ corrections fitted to the original weights can move a new weight outside
+the signed INT4 range and wrap during nibble packing. They are therefore not
+reused for custom weights. Custom RTN is not a new GPTQ fit or activation
+calibration; its image quality needs a separate reference. The report names
+the mode `custom_rtn` or `stock_gptq_recovery` and records the input quantizers
+and CPU generator hashes.
 
 ## Current paths and installation
 
@@ -94,6 +136,15 @@ dlssnr-small-model-tool/
   experimental/
     dlssnr-small-experimental.delta
     dlssnr-small-experimental.sha256
+  int4/                                      # full portable archive
+    dlssnr-int4-weights
+    CC_SMALL_FP8_OPTIMIZED_INT4.bin.sha256
+    CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin.sha256
+    dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra/
+      settings.txt
+      shaders/
+      vit/
+      vit-sink/
 ```
 
 The importer also resolves data from a checkout's `linux/data/` or an
@@ -114,11 +165,13 @@ shaders must already be installed. Select the model with `[Network] Model`:
 The optimized level is `[CC_SMALL_FP8_OPTIMIZED] Layers=Quality` or
 `Performance` (Balanced uses Quality).
 
-Ultra additionally needs matching `CC_SMALL_FP8_OPTIMIZED_INT4.bin` and
-`CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin`. This CPU FP8 importer does not
-generate them. Use Quality or Performance for a custom optimized hybrid;
-stock INT4 packs are not established as compatible with its custom weights.
-The report records `ultra_int4_generated: false`.
+For Ultra Performance, install both INT4 files generated by `--int4` alongside
+their matching `CC_SMALL_FP8_OPTIMIZED.bin`, keep the package's Ultra shaders
+and activation quantizers, and select `Layers=Ultra Performance`. The runtime
+chooses the regular or sink pack for its frame extent. Mixing stock or other
+models' INT4 packs with custom FP8 weights produces mismatched model keys.
+The report records `ultra_int4_generated: true` when both packs were generated.
+Without `--int4`, use Quality or Performance for custom optimized weights.
 
 ## Hybrid semantics
 
@@ -145,18 +198,26 @@ Build the portable archive from the current checkout:
 
 ```sh
 python3 linux/build/build_model_import_tool.py \
+    --int4-package "/path/to/unpacked-linux-package" \
     --output "/path/to/output/dlssnr-small-model-tool.tar.gz"
 python3 linux/test/test_import_small_model.py -v
+python3 linux/test/test_small_int4.py -v
 ```
 
 The archive builder includes only the importer, its unpackers and named
-metadata, both fitted deltas/checksums, the guide, and the license. It
-refuses to overwrite an existing archive and never includes private weights.
+metadata, both fitted deltas/checksums, the guide, and the license. With
+`--int4-package` it additionally includes the native decoder, official INT4
+checksums, the Small Ultra calibration tables, project shaders/contract
+markers and attribution. A strict allowlist excludes generated model packs
+and learned INT4 weights. It refuses an existing archive. Omitting the flag
+builds the smaller FP8-only archive.
 
 CPU tests use synthetic fixtures: malformed resources/packs, ambiguous
 inputs, non-finite weights, bad deltas/checksums, Performance/sink additions,
 agreement with upstream `delta_weights.py`, asset discovery and the portable
-archive. Local private-file checks reproduce all three stock hashes and
-verify every custom hybrid entry against its custom or fitted source.
+archive, RTN table preparation, INT4 pack integrity and CPU backend failures.
+Local private-file checks reproduce all five stock hashes, verify custom
+hybrid entry provenance and sample exact RTN scales, nibbles, constants and
+the source-dependent runtime key with independently decoded FP8 matrices.
 GPU inference and visual validation remain unrun. Runtime/shaders, original
 extraction checksums and goldens are unchanged.

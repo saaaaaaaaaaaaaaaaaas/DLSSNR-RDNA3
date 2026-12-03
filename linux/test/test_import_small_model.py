@@ -218,7 +218,7 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             with tarfile.open(archive) as tar:
                 names = [m.name for m in tar.getmembers()]
-                self.assertEqual(len(names), 16)
+                self.assertEqual(len(names), 17)
                 self.assertIn("dlssnr-small-model-tool/model-tools/descriptor-CC_SMALL_FP8.json", names)
                 self.assertIn("dlssnr-small-model-tool/CC_SMALL_FP8_OPTIMIZED/CC_SMALL_FP8_OPTIMIZED.delta", names)
                 self.assertFalse(any(n.endswith((".bin", ".dll", ".exe", ".spv")) for n in names))
