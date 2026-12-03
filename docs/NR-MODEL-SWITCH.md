@@ -21,7 +21,7 @@ independently overrode the global Network page selection.
 | Network page | A single NR selection follows the model selected here; preserve multilayer overrides | Actual UI helpers, INI save/read, out-of-order layer sections and custom intensity: PASS under Wine |
 | Diagnostics | Report the actual INT4 filename and rejection reason | Small mismatch names Small INT4 pack and `b11`; UI retains this reason: PASS |
 | Compatibility | Build RDNA3 plugin; preserve shader bytes and custom settings/weights | Plugin build, path and ImGui checks: PASS; numerical checks below |
-| Distribution | Local model-free hotfix with notices and exact source ID | Pending |
+| Distribution | Local model-free hotfix with notices and exact source ID | ASI built from `95cd442`; archive audit below |
 
 Private game logs, settings and weights are test inputs under ignored `build/`;
 they are never committed or redistributed. Runtime qualification is separate
@@ -55,6 +55,11 @@ inject their own faults. `NR_TEST_FAULT=net_oom:@1` exercises delayed retry.
 The GPU cases pass on Z1 Extreme / RADV PHOENIX with Vulkan validation and sync
 validation. Logs are in ignored `build/model-switch/`. Dragon's Dogma 2 and the
 other workstream's newly generated custom INT4 packs have not been tested here.
+The Wine device-creation path reports `01387`: its injected
+`VK_EXT_external_memory_dma_buf` dependency lacks `VK_KHR_external_memory_fd`.
+This occurs before the first network build. The final fixture passes the input
+in GENERAL layout and uses in-place output; there are no subsequent command
+layout or sync validation errors. This is not a clean validation run.
 
 Both required `check_rdna3.py` and `check_rdna3_small.py` were run with stock
 packs. Their strict golden verdict remains FAIL, as recorded before this fix:
@@ -63,3 +68,17 @@ both models' activation hashes are identical to their existing goldens. All
 12 repeated frame outputs plus the engine-path output match the pre-fix
 Small-Ultra worktree byte for byte. No golden was changed. Comparison hashes
 are saved in `build/model-switch/baseline-frames.json`.
+
+## Local hotfix
+
+`artifacts/model-switch/NR-Control-Model-Switch-95cd442-RDNA3.tar.gz` contains
+the ASI under `OptiScaler/plugins/`, a short installation/rollback guide and
+dependency notices. Close the game, back up its existing ASI outside the plugins
+folder, then replace that ASI. Settings, shaders, model packs and generated
+custom INT4 files are separate from this hotfix. Restart the game after changing
+weights. The new plugin identifies its build as `95cd442`.
+
+The archive's allowlist contains only that plugin, README and license notices;
+no weights or NVIDIA DLLs. Nothing was installed into the game or published.
+The processing shaders rebuilt by the ASI builder are compared separately in
+`build/model-switch/shader-comparison.json`; network shaders were not changed.

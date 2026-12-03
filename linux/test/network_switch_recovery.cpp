@@ -86,6 +86,7 @@ int main(int argc, char** argv) try {
     auto image = ctx.image(w, h, VK_FORMAT_R16G16B16A16_SFLOAT, true, true, true);
     std::vector<uint16_t> pixels(size_t(w) * h * 4, 0x3800); // finite, neutral input
     ctx.upload(image, pixels.data(), pixels.size() * 2);
+    ctx.transition(image, VK_IMAGE_LAYOUT_GENERAL);
     VkCommandPool pool{};
     VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; pi.queueFamilyIndex = ctx.family;
@@ -105,6 +106,7 @@ int main(int argc, char** argv) try {
         nr::pe::Session::VulkanFrame frame;
         frame.colour = image.handle; frame.colour_layout = VK_IMAGE_LAYOUT_GENERAL;
         frame.colour_format = image.format; frame.width = w; frame.height = h;
+        frame.in_place = true;
         nr::Controls controls;
         auto pump = [&] {
             NRVK_CHECK(vkResetCommandPool(ctx.device, pool, 0));
