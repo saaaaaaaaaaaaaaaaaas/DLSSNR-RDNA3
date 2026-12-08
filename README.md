@@ -209,6 +209,8 @@ settings keep RenoDX's names, defaults and ranges:
 - **Composition**: colour and transfer strength, chroma clamp, transfer mode, highlight guard, Detail stability (Off
   by default), black restore and pedestal, codec.
 - **Resolution**: the network's resolution, following the render resolution, upsampling. On RDNA3 Linux/Proton, **Ditto Relight 0.5.4** adds AO/GI and reconstructs the neural edit against full-size color/depth. Select **Before the upscaler**, **Upsampling: Ditto Relight** and a model scale of 0.25–1. The lighting toggle leaves guided reconstruction available separately. See [setup and verification](docs/DITTO-RELIGHT.md).
+- **Peripheral compression**: the centre at full resolution, the surround compressed, as in the wilsjo2 style; NR's
+  change is enlarged back edge-aware (the default) or bilinear.
 - **Adjust NR's look**: brightening, darkening, colour, hue, shadows / midtones / highlights, large-scale tone and
   fine detail, halos, temporal smoothing.
 - **Encoding**: how the picture's values are read (SDR, linear, PQ; units and white points for HDR) and the divisor.
@@ -234,6 +236,44 @@ keep OptiScaler-NR's `[DlssNr]` names, defaults and ranges:
   highlight protection. On the ReShade routes the picture is already exposed and tone mapped: the white point is set
   by hand only.
 - **Skin and environment**: skin protection, and how much detail and colour change is kept on skin and elsewhere.
+
+## Passes (fast): Interleaved
+
+Interleaved reuses the previous passes along the game's motion vectors, running one network pass per frame
+between history resets. It offers two presets; **Preset 1 is the default** on Linux and Windows. Preset 2
+adds another stabilization option. Choose by the picture and cost in the game.
+
+**Depth disocclusion check** (on by default): if a grid of light squares appears (with strong upscaling, for
+example with Ray Reconstruction), turn it off.
+
+When Passes (fast) is selected, the OptiScaler route defaults to Interleaved; the ReShade routes default to
+Extrapolation. `NRFastMethod` / `FastMethod` now use 0 Interleaved, 1 Extrapolation, 2 Feedback, 3 Hybrid and
+4 Edit strength. Check these values when carrying a manually edited configuration over from an older release.
+
+<a id="frame-reuse-optional"></a>
+
+## Frame reuse (optional)
+
+Off by default; its own group in NR Control's NR settings (`NRFrameReuse` for RenoDX layers, `FrameReuse` for wilsjo2
+layers), switchable in game. NR's network runs on part of the frames and the frames in between are rebuilt along the
+game's motion vectors. Mode (`NRFrameReuseMode` / `FrameReuseMode`):
+
+- **Bidirectional** (the default): the network runs on every other frame, split over the two frames, and the frame
+  in between is rebuilt from the NR frames before and after it; every frame is shown two frames later, which adds
+  latency.
+- **Bidirectional, unsplit**: the network runs whole on one frame; every frame is shown one frame later.
+- **Unidirectional, split** adds no picture delay: each frame in between is rebuilt from the earlier NR frames only,
+  less accurately in fast motion, newly revealed areas and translucent HUDs, and the network's work is spread over
+  the frames. Reused frames (`NRFrameReuseFrames` / `FrameReuseFrames`, 1-7) sets how many frames follow each NR
+  frame.
+- **Unidirectional, unsplit**: as Unidirectional, split, with the network run whole on one frame and its result shown
+  at once.
+
+- **Even frame pacing** (`NRFrameReusePacing` / `FrameReusePacing`, on by default, for both unsplit modes) holds the
+  lighter frames so every frame reaches the screen at the same interval. On Windows it runs in Vulkan games on the
+  OptiScaler route.
+- Frame reuse needs the game's motion vectors (depth is used when the game gives it). Where it cannot run, NR Control
+  says why and the layer's frame is left as it is.
 
 ## Preprocess (optional)
 
@@ -307,6 +347,18 @@ to `CC_SILVER_AARDWOLD`'s; switching in game builds the network again in the bac
   package (each changed entry XOR the original, so it holds none of NVIDIA's weights), and checked against a known
   SHA-256; the int4 layers' weights are made the same way from this project's own calibration tables in the package.
 
+<a id="cc_small_fp8_optimized-optional"></a>
+
+## CC_SMALL_FP8_OPTIMIZED (optional)
+
+`CC_SMALL_FP8` made faster by this project (see [Performance](#performance)). Since 0.1.0 it replaces
+`CC_SMALL_FP8_EXPERIMENTAL`. On Windows it runs as [ACO's machine code](#windows) only: all three levels on RDNA4
+and on RDNA3 and RDNA3.5 (experimental).
+
+How it is made faster, at every level: its Swin blocks (all but the first block and the decoder's C=256 layers) use
+ReLU as the MLP activation, and some window-attention layers in the decoder use one fixed attention table per layer
+(no QK^T, no softmax) with the V and output projections merged. The weights of the changed layers were fitted to
+`CC_SMALL_FP8`'s outputs.
 <a id="cc_small_fp8_experimental-linux-optional"></a>
 
 ## CC_SMALL_FP8_EXPERIMENTAL (optional)

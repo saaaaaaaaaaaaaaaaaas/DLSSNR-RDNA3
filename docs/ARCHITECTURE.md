@@ -90,6 +90,31 @@ compiled by Slang as RenoDX builds its Vulkan path), with the network as the mod
 (`linux/shaders/renodx-fast`, `linux/src/core/nr_fast_passes.hpp`) and Preprocess (`linux/shaders/renodx-prep`)
 run inside it.
 
+**Frame reuse.** With it on, a layer runs the network on part of the frames (`linux/src/core/nr_frame_reuse.cpp`,
+shaders in `linux/shaders/frame-reuse/`); the frames in between are rebuilt from NR's edits (answer minus input)
+carried along the game's motion vectors. Its Mode:
+
+- **Bidirectional** (at the Present): the network runs on every other frame. Its passes are split: the first part is
+  recorded into that frame's command stream, the rest into a secondary command buffer that the next frame's recording
+  runs first, so every frame carries about half of the network. The frame in between is rebuilt from the NR frames
+  before and after it: their edits are carried from both sides (`compose.comp`), merged, and the uncovered places
+  filled from trusted neighbours; a temporal filter (`display.comp`) steadies the shown edit. Every frame is therefore
+  shown two frames later; the frame generation the plugin follows gets its inputs delayed to match
+  (`linux/src/pe/nr_asi_main.cpp`, `nr_asi_hudcap.cpp`).
+- **Bidirectional, unsplit**: as Bidirectional, with the network run whole on its frame; every frame is shown one
+  frame later.
+- **Unidirectional, split** (every placement): no picture delay. Every frame shows its own colour plus the newest
+  finished NR edits, carried from the earlier NR frames only (`uni.comp`); the network is spread over the Reused
+  frames after each NR frame, balanced on GPU timestamps.
+- **Unidirectional, unsplit**: as Unidirectional, split, with the network run whole on one frame and its result
+  shown at once.
+
+Even frame pacing (the unsplit modes) holds the game's presents and shows them on an even grid; while a present is
+held, the unsplit network goes to the GPU in parts and the held present is shown between them
+(`linux/src/pe/nr_asi_main.cpp`, `nr_present_pieces.hpp`, `nr_frame_latency.hpp`, `nr_ffx_pacing.hpp`; the ReShade
+route in `nr_reshade_addon.cpp`). On Windows the D3D12 passthrough has its own frame reuse host
+(`windows/src/pe/nr_frame_reuse_d3d12.cpp`), running the same shaders as ACO machine code.
+
 **Windows.** A native D3D game on Windows has no Vulkan device underneath it. DirectX 10/11/12 games
 keep the system's D3D, and the network runs on a Vulkan device of its own, created on the adapter the
 game renders with (matched by LUID; `windows/src/pe/nr_pe_bridge.hpp`). The frame crosses over in D3D
