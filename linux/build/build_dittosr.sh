@@ -28,6 +28,8 @@ done
 if [[ "${NR_GPU:-rdna4}" == rdna3 ]]; then
     "$glslang" -V --target-env vulkan1.1 linux/shaders/dittosr/residual.comp \
         -o "$out/renodx_ditto_residual.spv" > "$tmp/log" || { cat "$tmp/log" >&2; exit 1; }
+    "$glslang" -V --target-env vulkan1.1 linux/shaders/dittosr/unwarp.comp \
+        -o "$out/renodx_ditto_unwarp.spv" > "$tmp/log" || { cat "$tmp/log" >&2; exit 1; }
 fi
 cp -- linux/shaders/dittosr/LICENSE "$out/DittoSR-LICENSE.txt"
 cp -- linux/shaders/dittosr/licenses/LICENSE-snapdragon-gsr.txt "$out/Snapdragon-GSR-LICENSE.txt"

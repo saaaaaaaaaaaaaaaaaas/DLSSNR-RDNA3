@@ -453,10 +453,17 @@ if [[ "$gpu" == rdna3 ]]; then
     esac
 fi
 chmod +x "$pkg/install.sh" "$mt/extract_model.sh"
+# compat.json: what this package is, for a tool that installs it (an outside launcher recognises the package by it).
+# layoutSchema goes up when the package's folder layout changes. Nothing of NR reads it.
+printf '{\n  "component": "dlssnr",\n  "layoutSchema": 1\n}\n' > "$pkg/compat.json"
 
 # NR_SIGN=1: every Windows binary without a signature of its own signed with a self-signed certificate made for this
 # build (linux/build/sign_pe.py; some games load only signed DLLs and do not ask by whom)
 [[ "${NR_SIGN:-0}" == 1 ]] && python3 linux/build/sign_pe.py "$pkg"
+
+# No build step's leftovers in the package (Python bytecode).
+left=$(find "$pkg" \( -name __pycache__ -o -name '*.pyc' \) -print)
+[[ -z "$left" ]] || { echo "Python bytecode in the package:" >&2; echo "$left" >&2; exit 1; }
 
 # ---- archive ------------------------------------------------------------------
 version=$(bash linux/build/version.sh)

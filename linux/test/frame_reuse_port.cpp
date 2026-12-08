@@ -6,6 +6,12 @@
 #include "nr_gpu_completion.hpp"
 #include "nr_runtime.hpp"
 
+static void reuse_mode(nr::frame_reuse::Stage::Config& c) {
+    const int mode=std::getenv("NR_TEST_REUSE_MODE")?std::atoi(std::getenv("NR_TEST_REUSE_MODE")):0;
+    c.bidi=mode==0||mode==3;c.bidi_whole=mode==3;c.uni_whole=mode==2;c.delay=mode!=3;
+    c.period=mode==1||mode==2 ? (std::getenv("NR_TEST_REUSE_PERIOD")?std::atoi(std::getenv("NR_TEST_REUSE_PERIOD")):3):2;
+}
+
 int main(int argc,char** argv) {
     if(argc<2 || argc>3) { std::fprintf(stderr,"usage: frame_reuse_port <frame-reuse shaders> [installed root]\n"); return 2; }
     nr::set_log_sink(log_sink);
@@ -22,7 +28,7 @@ int main(int argc,char** argv) {
     t.clear(motion,0.f,0.f,0.f);t.clear(depth,.5f,0.f,0.f);t.barrier();t.end();
     for(bool delayed : {true}) {
         nr::frame_reuse::Stage::Config config{};config.width=W;config.height=H;config.frame_format=input.format;
-        config.guides={W,H,W,H};config.delay=delayed;
+        config.guides={W,H,W,H};config.delay=delayed;reuse_mode(config);
         nr::frame_reuse::Stage stage(t.host,config,argv[1]);
         nr::renodx::StageFrame frame{};frame.colour=t.frame(input);frame.output=t.frame(output);
         frame.motion=t.frame(motion);frame.depth=t.frame(depth);frame.fast_motion_available=true;
@@ -54,7 +60,7 @@ int main(int argc,char** argv) {
     }
     {
         nr::frame_reuse::Stage::Config config{};config.width=W;config.height=H;config.frame_format=input.format;
-        config.guides={W,H,W,H};config.delay=true;
+        config.guides={W,H,W,H};config.delay=true;reuse_mode(config);
         nr::frame_reuse::Stage stage(t.host,config,argv[1]);
         nr::renodx::StageFrame frame{};frame.colour=t.frame(input);frame.output=t.frame(output);
         frame.motion=t.frame(motion);frame.depth=t.frame(depth);frame.fast_motion_available=true;
@@ -70,16 +76,16 @@ int main(int argc,char** argv) {
             },{});
             assert(result.ok);t.end();ticket->submitted([] { return true; });ticket->seal();
             auto answer=t.read(output);
-            if(result.shown_late==2 && i>=2) {
+            if(result.shown_late && i>=result.shown_late) {
                 const size_t centre=4*(size_t(H/2)*W+W/2);
-                const float expected=.1f+.025f*(i-2);
+                const float expected=.1f+.025f*(i-result.shown_late);
                 assert(std::abs(answer[centre]-expected)<.02f);
                 ++delayed_frames;
             }
         }
         t.begin();auto ticket=std::make_shared<nr::gpu::Recording>();
         { nr::gpu::Scope scope(ticket);stage.flush(t.cmd);t.end();ticket->submitted([] { return true; });ticket->seal(); }
-        assert(delayed_frames>4 && calls<12);
+        assert((config.bidi ? delayed_frames>4 : delayed_frames==0) && calls<12);
         std::printf("frame reuse moving guides: %u delayed frames, %u network calls\n",delayed_frames,calls);
     }
     std::puts("Frame reuse static cadence, identity and reset: PASS");
@@ -92,7 +98,7 @@ int main(int argc,char** argv) {
         if(std::getenv("FRAME_REUSE_TEST_LAYERS")) assert(runtime.layers()==rc.layers);
         nr::Controls controls{};controls.reuse_every=1;
         nr::frame_reuse::Stage::Config config{};config.width=W;config.height=H;config.frame_format=input.format;
-        config.guides={W,H,W,H};config.delay=true;
+        config.guides={W,H,W,H};config.delay=true;reuse_mode(config);
         nr::frame_reuse::Stage stage(t.host,config,argv[1]);
         nr::renodx::StageFrame frame{};frame.colour=t.frame(input);frame.output=t.frame(output);
         frame.motion=t.frame(motion);frame.depth=t.frame(depth);frame.fast_motion_available=true;
@@ -110,8 +116,14 @@ int main(int argc,char** argv) {
                 const auto split=stage.split();
                 nr::EngineResult r{};
                 if(split.tail) {
-                    nr::NetworkSplit part{split.tail,uint32_t(std::lround(split.share*runtime.network_steps())),0};
-                    r=runtime.record_engine_split(cmd,e,controls,part);
+                    std::vector<nr::NetworkSplit> parts(1+split.rest_count);
+                    for(size_t k=0;k<parts.size();++k) {
+                        parts[k].second=k?split.rest[k-1]:split.tail;
+                        const float cut=split.cuts?split.cuts[k]:float(k+1)*split.share;
+                        parts[k].before_step=uint32_t(std::lround(cut*runtime.network_steps()));
+                        parts[k].next=k+1<parts.size()?&parts[k+1]:nullptr;
+                    }
+                    r=runtime.record_engine_split(cmd,e,controls,parts[0]);
                 } else r=runtime.record_engine(cmd,e,controls);
                 dispatches+=r.frame.network_dispatches;
                 return r.frame.network_dispatches ? 1u : 0u;
@@ -121,7 +133,39 @@ int main(int argc,char** argv) {
         }
         t.begin();auto ticket=std::make_shared<nr::gpu::Recording>();
         { nr::gpu::Scope scope(ticket);stage.flush(t.cmd);t.end();ticket->submitted([] { return true; });ticket->seal(); }
-        assert(calls==6 && dispatches>0);
+        assert(calls>0 && calls<12 && dispatches>0);
         std::printf("Frame reuse with real NR: %u network calls, %u dispatches: PASS\n",calls,dispatches);
+        nr::RuntimeConfig isolated=rc;isolated.share=runtime.share_for(W,H);isolated.own_act=true;
+        assert(isolated.share);
+        nr::Runtime separate(t.host,isolated,nr::ControlMaskConfig{},tc);
+        t.begin();auto isolated_output=t.image(W,H,input.format);
+        auto other_input=t.image(W,H,input.format);auto other_motion=t.image(W,H,motion.format);auto other_depth=t.image(W,H,depth.format);
+        t.clear(input,.25f,.5f,.75f);t.clear(other_input,.25f,.5f,.75f);t.clear(other_motion,0.f,0.f,0.f);t.clear(other_depth,.5f,0.f,0.f);t.end();
+        nr::EngineFrame ef{};ef.colour=t.frame(input);ef.target=t.frame(isolated_output);
+        ef.motion=t.frame(motion);ef.depth=t.frame(depth);ef.reset=true;ef.feature=101;
+        ef.motion_scale_x=1.f/W;ef.motion_scale_y=1.f/H;
+        VkCommandBuffer tail{};
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool=t.pool;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ai.commandBufferCount=1;
+        ck(vkAllocateCommandBuffers(t.host.device,&ai,&tail));
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        ck(vkBeginCommandBuffer(tail,&bi));
+        t.begin();
+        nr::NetworkSplit part{tail,separate.network_steps()/2,0};
+        separate.record_engine_split(t.cmd,ef,controls,part);
+        ck(vkEndCommandBuffer(tail));t.end();
+        // Another complete run on the shared weights must not overwrite the
+        // private FP16 activations retained between the two split parts.
+        t.begin();auto ordinary=ef;ordinary.colour=t.frame(other_input);ordinary.motion=t.frame(other_motion);ordinary.depth=t.frame(other_depth);
+        ordinary.target=t.frame(output);ordinary.feature=102;
+        runtime.record_engine(t.cmd,ordinary,controls);t.end();
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&tail;
+        ck(vkQueueSubmit(t.host.queue,1,&si,VK_NULL_HANDLE));ck(vkQueueWaitIdle(t.host.queue));
+        const auto split_answer=t.read(isolated_output);
+        t.begin();separate.record_engine(t.cmd,ef,controls);t.end();
+        const auto whole_answer=t.read(isolated_output);
+        assert(split_answer==whole_answer);
+        vkFreeCommandBuffers(t.host.device,t.pool,1,&tail);
+        std::puts("Private RDNA3 activation/twin arena survives an interleaved whole run: EXACT");
     }
 }

@@ -6,6 +6,21 @@ release with `bash linux/build/build_z1e_release.sh`. The entry point and this
 branch's CI accept RDNA3/x86_64/Turbo only; RDNA4 and Fast are not built.
 See [release instructions and checks](docs/RDNA3-Z1E-RELEASE.md).
 
+This local branch includes upstream **v0.1.1-alpha + alpha-hotfix** (`9419050`):
+RenoDX Peripheral compression, four frame-reuse modes, Anti-Latency, Even frame
+pacing, Streamline/NR Control and format fixes. Our causal temporal NR remains
+the default and runs separately from upstream Frame Reuse. See the
+[port and validation report](docs/RDNA3-PORT-0.1.1.md).
+
+Peripheral compression works with **Ditto Relight** selected under Resolution >
+Upsampling. The model runs on the packed grid; a depth/color-aware pass unpacks
+its change before Ditto's temporal reconstruction. Lighting and its Before NR
+toggle keep the full-frame guides. Ditto takes priority over Peripheral
+compression's Edge-aware/Bilinear selector. Lighting still defaults off,
+sharpness to 1, and adaptive light/detail to 1.25. Ditto rebuilds its stage when
+the working extent changes so old histories cannot be sampled with a new map.
+The unsuccessful Small-to-Silver weight-transplant experiment is excluded.
+
 Local follow-up: [Ditto Relight 0.5.4 and guided low-resolution reconstruction](docs/DITTO-RELIGHT.md).
 This implementation is newer than the published Z1 Extreme release above.
 

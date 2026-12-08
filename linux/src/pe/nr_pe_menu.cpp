@@ -21,6 +21,7 @@
 
 #include "MinHook.h"
 #include "imgui.h"
+#include "imgui_internal.h"   // (tests: GetItemFlags, NR_CONTROL_CLICKS)
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_dx12.h"
 #include "imgui_impl_vulkan.h"
@@ -129,6 +130,71 @@ void trace_drawn() {
     trace("drawn", d ? d->TotalVtxCount : -1, d ? d->CmdListsCount : -1);
 }
 
+// NR_CONTROL_CLICKS=<menu frame>:<item>;... (tests): a left click on an item by its name, where it was drawn on the last
+// frame (nr_control_ui.hpp test_mark: a key's name, "<key>=<value>" for a list's value, "AntiLatency.Enabled",
+// "NeuralRendering", "page=<n>", "layer=<n>"; "a|b": the first of them drawn), pressed three frames in place of the
+// game's mouse; each in the log, with "(greyed)" when the item was disabled
+struct TestClicks {
+    struct Mark { float x = 0, y = 0; bool greyed = false; uint64_t frame = ~0ull; };
+    std::map<std::string, Mark> marks;
+    std::vector<std::pair<uint64_t, std::string>> plan;
+    size_t next = 0;
+    int held = -1;   // frames the press has left (-1: none)
+    float x = 0, y = 0;
+    TestClicks() {
+        const char* e = std::getenv("NR_CONTROL_CLICKS");
+        const std::string s = e ? e : "";
+        for (size_t p = 0; p < s.size();) {
+            size_t q = s.find(';', p);
+            if (q == std::string::npos) q = s.size();
+            const std::string item = s.substr(p, q - p);
+            if (const size_t c = item.find(':'); c != std::string::npos)
+                plan.push_back({std::strtoull(item.c_str(), nullptr, 10), item.substr(c + 1)});
+            p = q + 1;
+        }
+        if (!plan.empty()) nr::control_ui::test_mark_hook() = &TestClicks::mark;
+    }
+    static void mark(const char* key, int value, const char* section);
+    // the mouse of this frame: the press in place of the game's while one runs
+    bool mouse(float& mx, float& my, bool& left) {
+        if (held < 0 && next < plan.size() && g_drawn >= plan[next].first) {
+            const std::string want = plan[next++].second;
+            const Mark* m = nullptr;
+            std::string name;
+            for (size_t p = 0; p <= want.size();) {
+                size_t q = want.find('|', p);
+                if (q == std::string::npos) q = want.size();
+                const auto it = marks.find(want.substr(p, q - p));
+                if (!m && it != marks.end() && it->second.frame + 1 == g_drawn) { m = &it->second; name = it->first; }
+                p = q + 1;
+            }
+            char t[240];
+            if (m) {
+                x = m->x; y = m->y; held = 3;
+                std::snprintf(t, sizeof t, "NR_CONTROL_CLICKS at menu frame %llu: %s at %.0f, %.0f%s",
+                              static_cast<unsigned long long>(g_drawn), name.c_str(), double(x), double(y), m->greyed ? " (greyed)" : "");
+            } else {
+                std::snprintf(t, sizeof t, "NR_CONTROL_CLICKS at menu frame %llu: %s not drawn on the last frame - no click",
+                              static_cast<unsigned long long>(g_drawn), want.c_str());
+            }
+            say(t);
+        }
+        if (held < 0) return false;
+        mx = x; my = y; left = held > 0; --held;
+        return true;
+    }
+};
+TestClicks g_clicks;
+void TestClicks::mark(const char* key, int value, const char* section) {
+    std::string n = section ? std::string(section) + "." + key : std::string(key);
+    if (value >= 0) n += "=" + std::to_string(value);
+    Mark& m = g_clicks.marks[n];
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    m.x = .5f * (a.x + b.x); m.y = .5f * (a.y + b.y);
+    m.greyed = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+    m.frame = g_drawn;
+}
+
 bool open_at_start() {
     const char* e = std::getenv("NR_CONTROL_OPEN");
     return e && e[0] == '1';
@@ -189,6 +255,14 @@ struct Input {
         if (open_hit && mods_held && !(open && io.WantTextInput) && !taking) {
             open = !open;
             toggled = true;
+            log("[nr] NR Control: MenuKey requested the menu %s", open ? "open" : "closed");
+        } else if (open_hit) {
+            static bool blocked_said = false;
+            if (!blocked_said) {
+                blocked_said = true;
+                log("[nr] NR Control: MenuKey (vk=0x%02X, mods=0x%X) ignored (mods_held=%d, want_text=%d, taking=%d)",
+                    open_vk, open_mods, mods_held ? 1 : 0, (open && io.WantTextInput) ? 1 : 0, taking ? 1 : 0);
+            }
         }
         if (open && esc_hit && !io.WantTextInput && !taking) open = false;   // Esc
         s->menu_open = open ? 1 : 0;
@@ -199,8 +273,11 @@ struct Input {
         if (open) {
             const float sx = s->client_w ? float(width) / float(s->client_w) : 1.f;
             const float sy = s->client_h ? float(height) / float(s->client_h) : 1.f;
-            io.AddMousePosEvent(float(s->mouse_x) * sx, float(s->mouse_y) * sy);
-            for (int b = 0; b < 3; ++b) io.AddMouseButtonEvent(b, (s->buttons >> b) & 1u);
+            float mx = float(s->mouse_x) * sx, my = float(s->mouse_y) * sy;
+            bool test_left = false;
+            const bool test = g_clicks.mouse(mx, my, test_left);   // (tests: NR_CONTROL_CLICKS)
+            io.AddMousePosEvent(mx, my);
+            for (int b = 0; b < 3; ++b) io.AddMouseButtonEvent(b, test ? b == 0 && test_left : ((s->buttons >> b) & 1u) != 0);
             const int32_t wheel = s->wheel;
             if (wheel != wheel_seen) io.AddMouseWheelEvent(0.f, float(wheel - wheel_seen) / 120.f);
             // The press that opened the menu is not ImGui's: End is its keyboard navigation's "scroll to the bottom"
@@ -795,11 +872,11 @@ struct Menu {
 
     // The pages of the sidebar (OptiScaler's menu's layout): the status, the chain and the selected layer, the settings
     // for every layer, the tools. NR_CONTROL_PAGE=<name> (tests) opens one.
-    enum Page { kChain, kLayer, kNetwork, kPreprocess, kHudFix, kHotkeys, kScreenshot, kCompare, kDiagnostics, kMenu,
-                kStatus, kPages };
+    enum Page { kChain, kLayer, kNetwork, kPreprocess, kHudFix, kAntiLatency, kHotkeys, kScreenshot, kCompare, kDiagnostics,
+                kMenu, kStatus, kPages };
     int page = [] {
-        static const char* const names[] = {"chain", "layer", "network", "preprocess", "hudfix", "hotkeys", "screenshot",
-                                            "compare", "diagnostics", "menu", "status"};
+        static const char* const names[] = {"chain", "layer", "network", "preprocess", "hudfix", "antilatency", "hotkeys",
+                                            "screenshot", "compare", "diagnostics", "menu", "status"};
         const char* e = std::getenv("NR_CONTROL_PAGE");
         if (std::getenv("NR_CONTROL_HOTKEYS_OPEN")) return int(kHotkeys);
         for (int i = 0; e && i < kPages; ++i) if (!std::strcmp(e, names[i])) return i;
@@ -851,7 +928,9 @@ struct Menu {
         nr::control_ui::info_bar(nr::control_ui::info_line(g_api_name, nr::pe::vkdevice::gpu_name(), nr::pe::vkdevice::driver_name()));
         // NR on / off for this run: the same as NRToggleKey ([RenoDX] NeuralUplift: on or off at the start)
         bool on = !s || !s->route || nr::dlssnr::nr_on_now();
-        if (ImGui::Checkbox(tr("Neural Rendering"), &on)) nr::pe::request_nr_toggle();
+        if (ImGui::Checkbox(tr("Neural Rendering"), &on))
+            nr::pe::request_nr_toggle(!(ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)));
+        nr::control_ui::test_mark("NeuralRendering");
         ImGui::SameLine();
         const std::string key = ini.get("RenoDX", "NRToggleKey", "F6");
         ImGui::TextDisabled(tr("on / off for this run%s%s%s"), key.empty() ? "" : " (", key.c_str(), key.empty() ? "" : ")");
@@ -875,8 +954,8 @@ struct Menu {
         const std::vector<nr::control_ui::ChainRow> layer_rows = chain.legacy() ? std::vector<nr::control_ui::ChainRow>{chain.legacy_row()}
                                                                                 : chain.layers();
         const char* const labels[kPages] = {NR_N("NR chain"), NR_N("Layer settings"), NR_N("Network"), NR_N("Preprocess"),
-                                            NR_N("HUD FIX"), NR_N("Hotkeys"), NR_N("Screenshot"), NR_N("Compare"),
-                                            NR_N("Diagnostics"), NR_N("NR Control"), NR_N("Status")};
+                                            NR_N("HUD FIX"), NR_N("Anti-Latency"), NR_N("Hotkeys"), NR_N("Screenshot"),
+                                            NR_N("Compare"), NR_N("Diagnostics"), NR_N("NR Control"), NR_N("Status")};
         // [NRControl] Layers off: no NR chain page; the one layer's page is "NR settings" (its choices and settings)
         const bool many = chain.many();
         for (int i = 0; i < kPages; ++i) {
@@ -891,11 +970,13 @@ struct Menu {
                     else std::snprintf(label, sizeof label, "%s", tr("NR settings"));
                     ImGui::PushID(int(k));
                     if (ImGui::Selectable(label, chosen)) { chain.layer = r.number; page = kLayer; }
+                    nr::control_ui::test_mark("layer", r.number);
                     ImGui::PopID();
                 }
                 continue;
             }
             if (ImGui::Selectable(tr(labels[i]), page == i)) page = i;
+            nr::control_ui::test_mark("page", i);
         }
         // what runs, at the sidebar's foot: the upscaling factor, frame generation's multiplier (presents a game frame,
         // measured), NR's layers and networks
@@ -933,6 +1014,15 @@ struct Menu {
         ImGui::SameLine();
         ImGui::BeginChild("##page", ImVec2(0, body), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
         nr::control_ui::paged() = true;
+        {   // Anti-Latency and even frame pacing as the DLL last said (the page; the layer page's Frame reuse group)
+            nr::control_ui::LatencyMenu& lm = nr::control_ui::latency_now();
+            lm = nr::control_ui::LatencyMenu{};
+            if (s && s->latency_updated && uint32_t(GetTickCount64()) - s->latency_updated < 1500u) {
+                lm.fresh = true; lm.al_state = s->al_state; lm.pace_state = s->pace_state; lm.presents = s->pace_presents;
+                lm.period_ms = s->al_period_ms; lm.latency_ms = s->al_latency_ms; lm.hold_ms = s->pace_hold_ms;
+                lm.hold_frames = s->pace_hold_frames;
+            }
+        }
         switch (page) {
             case kStatus: draw_status_page(s); break;
             case kChain:
@@ -955,6 +1045,7 @@ struct Menu {
                 nr::control_ui::draw_hudfix(ini, hm);
                 break;
             }
+            case kAntiLatency: nr::control_ui::draw_anti_latency(ini, nr::control_ui::latency_now()); break;
             case kNetwork:
                 nr::control_ui::draw_network_options(ini, s, nr::control_ui::NetworkOptions{});
                 // What the game hands NR, and who covers what it does not (the DLL's lines, nr_engine_panel.hpp)
@@ -1671,6 +1762,7 @@ struct D3D12Overlay {
 // hooked to know it (watch_queues).
 using ExecuteFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 ExecuteFn g_execute = nullptr;
+std::atomic<void*> g_queue_hook_fn{nullptr};
 std::atomic<ExecuteObserver> g_execute_observer{nullptr};   // on_execute
 thread_local ID3D12CommandQueue* t_last_direct = nullptr;
 thread_local ID3D12CommandQueue* t_last_seen = nullptr;
@@ -1713,7 +1805,7 @@ template <class T> void let_go_idle(std::map<void*, Kept<T>>& m, std::chrono::st
 // queue. Not let go by time: a swap chain that stops presenting (a minimised game) and presents again from a thread
 // that executed nothing would have no other way to its queue. Let go when a swap chain is made again at the same
 // address, when its queue's device is removed, and the oldest beyond kCreatedKept (a game making chain after chain).
-struct CreatedQueue { IDXGISwapChain* sc; ID3D12CommandQueue* queue; };
+struct CreatedQueue { IDXGISwapChain* sc; HWND hwnd; ID3D12CommandQueue* queue; };
 std::mutex g_created_mutex;
 std::vector<CreatedQueue> g_created;   // oldest first
 constexpr size_t kCreatedKept = 8;
@@ -1725,13 +1817,92 @@ bool queue_removed(ID3D12CommandQueue* q) {
 }
 ID3D12CommandQueue* created_queue(IDXGISwapChain* sc) {   // AddRef'd; null: not seen made
     std::lock_guard<std::mutex> g(g_created_mutex);
-    for (auto it = g_created.begin(); it != g_created.end(); ++it) {
-        if (it->sc != sc) continue;
-        if (queue_removed(it->queue)) { it->queue->Release(); g_created.erase(it); return nullptr; }
-        it->queue->AddRef();
-        return it->queue;
+    for (auto it = g_created.begin(); it != g_created.end();) {
+        if (queue_removed(it->queue)) { it->queue->Release(); it = g_created.erase(it); continue; }
+        if (sc && it->sc == sc) { it->queue->AddRef(); return it->queue; }
+        ++it;
     }
     return nullptr;
+}
+// The queues swap chains for this window were made with (each AddRef'd).
+std::vector<ID3D12CommandQueue*> created_queues_for_window(HWND hwnd) {
+    std::vector<ID3D12CommandQueue*> out;
+    if (!hwnd) return out;
+    std::lock_guard<std::mutex> g(g_created_mutex);
+    for (auto it = g_created.begin(); it != g_created.end();) {
+        if (queue_removed(it->queue)) { it->queue->Release(); it = g_created.erase(it); continue; }
+        if (it->hwnd == hwnd && std::find(out.begin(), out.end(), it->queue) == out.end()) {
+            it->queue->AddRef();
+            out.push_back(it->queue);
+        }
+        ++it;
+    }
+    return out;
+}
+// Whether queue `q` belongs to device `target` - the same object, or (a proxy device, Streamline's) the native device
+// under it: the one this queue's menu overlay heap reports (`lock_held`: g_mutex held, g_d3d12 readable), else a
+// one-descriptor heap made on the queue's device on the same adapter.
+bool queue_on_device(ID3D12CommandQueue* q, ID3D12Device* target, bool lock_held) {
+    if (!q || !target) return false;
+    ID3D12Device* owner = nullptr;
+    if (FAILED(q->GetDevice(IID_PPV_ARGS(&owner))) || !owner) return false;
+    if (owner == target) { owner->Release(); return true; }
+    bool ok = false;
+    if (lock_held) {
+        const auto it = g_d3d12.find(q);
+        if (it != g_d3d12.end() && it->second.overlay && it->second.overlay->rtvs) {
+            ID3D12Device* nat = nullptr;
+            ok = SUCCEEDED(it->second.overlay->rtvs->GetDevice(IID_PPV_ARGS(&nat))) && nat == target;
+            release(nat);
+        }
+    }
+    if (!ok && owner->GetDeviceRemovedReason() == S_OK && target->GetDeviceRemovedReason() == S_OK) {
+        const LUID la = owner->GetAdapterLuid(), lb = target->GetAdapterLuid();
+        if (la.LowPart == lb.LowPart && la.HighPart == lb.HighPart) {
+            D3D12_DESCRIPTOR_HEAP_DESC hd{};
+            hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            hd.NumDescriptors = 1;
+            ID3D12DescriptorHeap* heap = nullptr;
+            if (SUCCEEDED(owner->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap))) && heap) {
+                ID3D12Device* nat = nullptr;
+                ok = SUCCEEDED(heap->GetDevice(IID_PPV_ARGS(&nat))) && nat == target;
+                release(nat);
+                heap->Release();
+            }
+        }
+    }
+    owner->Release();
+    return ok;
+}
+
+// The swap chain's device as interface T, checked: what GetDevice hands back answers QueryInterface for T itself (a
+// wrapper that ignores the asked IID and hands out another interface is not taken for it). AddRef'd; null otherwise.
+template <class T>
+T* swapchain_get_device_checked(IDXGISwapChain* sc) {
+    if (!sc) return nullptr;
+    T* raw = nullptr;
+    if (FAILED(sc->GetDevice(IID_PPV_ARGS(&raw))) || !raw) return nullptr;
+    IUnknown* const unk = static_cast<IUnknown*>(raw);
+    T* verified = nullptr;
+    if (FAILED(unk->QueryInterface(IID_PPV_ARGS(&verified))) || !verified) {
+        if (verified) verified->Release();
+        verified = nullptr;
+    }
+    unk->Release();
+    return verified;
+}
+// Whether a and b are one COM object (the same IUnknown).
+bool same_com_object(IUnknown* a, IUnknown* b) {
+    if (a == b) return a != nullptr;
+    if (!a || !b) return false;
+    IUnknown* ua = nullptr;
+    IUnknown* ub = nullptr;
+    const bool ok = SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&ua))) &&
+                    SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(&ub))) &&
+                    ua && ua == ub;
+    if (ua) ua->Release();
+    if (ub) ub->Release();
+    return ok;
 }
 
 // The menu over this swap chain's back buffer, before its Present. Never throws.
@@ -1773,7 +1944,7 @@ void draw_on(IDXGISwapChain* sc, UINT flags, IUnknown* known = nullptr) {
     const auto said = [sc, known](const char* api) {
         DXGI_SWAP_CHAIN_DESC desc{};
         sc->GetDesc(&desc);
-        say(std::string("drawn over ") + (known ? "the game's own " : "a ") + api + " swap chain, " + std::to_string(desc.BufferDesc.Width) + "x" +
+        say(std::string("ready to draw over ") + (known ? "the game's own " : "a ") + api + " swap chain, " + std::to_string(desc.BufferDesc.Width) + "x" +
             std::to_string(desc.BufferDesc.Height) + ", DXGI format " + std::to_string(int(desc.BufferDesc.Format)) +
             ": " + encoding_of(sc, desc.BufferDesc.Format).name);
     };
@@ -1791,22 +1962,29 @@ void draw_on(IDXGISwapChain* sc, UINT flags, IUnknown* known = nullptr) {
                 if (FAILED(known->QueryInterface(IID_PPV_ARGS(&q12)))) q12 = nullptr;
             }
             if (!d11 && !q12) { t_inside = false; return; }
-        } else if (FAILED(sc->GetDevice(IID_PPV_ARGS(&d11))) || !d11) {
-            release(d11);
-            if ((FAILED(sc->GetDevice(IID_PPV_ARGS(&q12))) || !q12) && SUCCEEDED(sc->GetDevice(IID_PPV_ARGS(&d12dev))) &&
-                d12dev) {
-                release(q12);
+        } else if (!(d11 = swapchain_get_device_checked<ID3D11Device>(sc))) {
+            if (!(q12 = swapchain_get_device_checked<ID3D12CommandQueue>(sc)) &&
+                (d12dev = swapchain_get_device_checked<ID3D12Device>(sc))) {
                 // the queue it was made with (frame generation's presenting thread may execute nothing), else the
                 // direct queue this thread executed on last
-                if ((q12 = created_queue(sc))) {
-                    ID3D12Device* owner = nullptr;
-                    if (FAILED(q12->GetDevice(IID_PPV_ARGS(&owner))) || owner != d12dev) release(q12);
-                    release(owner);
-                }
-                if (ID3D12CommandQueue* last = q12 ? nullptr : last_direct_queue()) {
-                    ID3D12Device* owner = nullptr;
-                    if (SUCCEEDED(last->GetDevice(IID_PPV_ARGS(&owner))) && owner == d12dev) { q12 = last; q12->AddRef(); }
-                    release(owner);
+                if ((q12 = created_queue(sc)) && !queue_on_device(q12, d12dev, menu_here)) release(q12);
+                if (ID3D12CommandQueue* last = q12 ? nullptr : last_direct_queue())
+                    if (queue_on_device(last, d12dev, menu_here)) { q12 = last; q12->AddRef(); }
+                if (!q12) {   // a queue a swap chain for this window was made with - only when exactly one is this device's
+                    DXGI_SWAP_CHAIN_DESC wd{};
+                    if (SUCCEEDED(sc->GetDesc(&wd)) && wd.OutputWindow) {
+                        const auto cands = created_queues_for_window(wd.OutputWindow);
+                        ID3D12CommandQueue* unique = nullptr;
+                        bool ambiguous = false;
+                        for (ID3D12CommandQueue* c : cands) {
+                            if (queue_on_device(c, d12dev, menu_here)) {
+                                if (!unique) unique = c;
+                                else ambiguous = true;
+                            }
+                        }
+                        if (unique && !ambiguous) { q12 = unique; q12->AddRef(); }
+                        for (ID3D12CommandQueue* c : cands) c->Release();
+                    }
                 }
                 release(d12dev);
                 if (!q12) {   // no frame executed on this thread yet: next Present
@@ -2008,7 +2186,7 @@ void install_now() {
     std::string list;
     for (const auto& a : apis) list += (list.empty() ? "" : ", ") + a;
     if (!targets[0].used) { say("Present was not hooked; no menu"); return; }
-    say("End opens the menu (DXGI's Present hooked; probed with " + list + " swap chains)");
+    say("DXGI Present hooks installed ([NRControl] MenuKey defaults to End; probed with " + list + " swap chains)");
     nr::pe::control::start_input();   // its keys from now on, not from NR's first evaluate
 }
 
@@ -2035,6 +2213,15 @@ const VkPresentInfoKHR* vulkan_present(VkInstance instance, VkPhysicalDevice phy
     static thread_local VkPresentInfoKHR result;
     if (!info || info->swapchainCount != 1 || !info->pImageIndices || info->pImageIndices[0] >= images.size()) return nullptr;
     auto& o = g_vulkan[sc];
+    // a present that waits on the menu's own semaphore is the one the menu has just drawn on (a second call down the
+    // same present): not drawn again
+    if (o && info->pWaitSemaphores) {
+        for (uint32_t wi = 0; wi < info->waitSemaphoreCount; ++wi) {
+            const VkSemaphore ws = info->pWaitSemaphores[wi];
+            for (const auto& s : o->submits)
+                if (s.done && s.done == ws) return nullptr;
+        }
+    }
     bool submitted_frame = false;
     try {
         nr::pe::control::start_input();
@@ -2133,7 +2320,14 @@ void watch_queues(ID3D12Device* device) {
             MH_CreateHook(fn, reinterpret_cast<void*>(&execute_hook), reinterpret_cast<void**>(&g_execute)) != MH_OK ||
             MH_EnableHook(fn) != MH_OK)
             say("ExecuteCommandLists could not be hooked; no menu over D3D12 swap chains");
+        else
+            g_queue_hook_fn.store(fn, std::memory_order_release);
     });
+}
+
+bool queue_hooked(void* target) {
+    void* const fn = g_queue_hook_fn.load(std::memory_order_acquire);
+    return fn != nullptr && (!target || fn == target);
 }
 
 void on_d3d12_present(D3D12PresentHook hook) { g_d3d12_hook.store(hook); }
@@ -2141,18 +2335,21 @@ void on_d3d12_shown(D3D12ShownHook hook) { g_d3d12_shown.store(hook); }
 void note_swapchain_queue(IDXGISwapChain* swap_chain, ID3D12CommandQueue* queue) {
     if (!swap_chain || !queue) return;
     {   // where DXGI hands out the swap chain's queue (Windows' own DXGI) no record is needed
-        ID3D12CommandQueue* own = nullptr;
-        const bool handed = SUCCEEDED(swap_chain->GetDevice(IID_PPV_ARGS(&own))) && own;
+        ID3D12CommandQueue* own = swapchain_get_device_checked<ID3D12CommandQueue>(swap_chain);
+        const bool handed = own && same_com_object(own, queue);
         release(own);
         if (handed) return;
     }
+    HWND hwnd = nullptr;
+    DXGI_SWAP_CHAIN_DESC sd{};
+    if (SUCCEEDED(swap_chain->GetDesc(&sd))) hwnd = sd.OutputWindow;
     std::lock_guard<std::mutex> g(g_created_mutex);
     for (auto it = g_created.begin(); it != g_created.end();)
         if (it->sc == swap_chain || queue_removed(it->queue)) { it->queue->Release(); it = g_created.erase(it); }
         else ++it;
     while (g_created.size() >= kCreatedKept) { g_created.front().queue->Release(); g_created.erase(g_created.begin()); }
     queue->AddRef();
-    g_created.push_back({swap_chain, queue});
+    g_created.push_back({swap_chain, hwnd, queue});
 }
 void draw_game(IDXGISwapChain* swap_chain, IUnknown* device, bool new_frame) {
     if (!swap_chain || !device) return;

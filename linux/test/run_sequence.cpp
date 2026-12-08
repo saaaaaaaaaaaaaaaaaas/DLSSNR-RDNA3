@@ -46,8 +46,14 @@ int main(int argc, char** argv) try {
     const uint32_t width = uint32_t(atoi(argv[2])), height = uint32_t(atoi(argv[3]));
     const float scale = std::getenv("RUN_SEQUENCE_DITTO_SCALE") ? std::strtof(std::getenv("RUN_SEQUENCE_DITTO_SCALE"),nullptr) : 1.f;
     if (!(scale>=.25f && scale<=1.f)) throw std::runtime_error("invalid Ditto scale");
-    const uint32_t nr_width=std::max(1u,uint32_t(std::lround(width*scale)));
-    const uint32_t nr_height=std::max(1u,uint32_t(std::lround(height*scale)));
+    uint32_t nr_width=std::max(1u,uint32_t(std::lround(width*scale)));
+    uint32_t nr_height=std::max(1u,uint32_t(std::lround(height*scale)));
+    nr::renodx::Settings spatial_settings;
+    spatial_settings.spatial=std::getenv("RUN_SEQUENCE_SPATIAL")!=nullptr;
+    spatial_settings.spatial_centre[0]=60.f;spatial_settings.spatial_centre[1]=55.f;
+    spatial_settings.spatial_work[0]=72.f;spatial_settings.spatial_work[1]=66.f;
+    const auto packed=nr::renodx::spatial_layout(spatial_settings,width,height,nr_width,nr_height);
+    if(packed.active) {nr_width=packed.model_w;nr_height=packed.model_h;}
     const int frames = atoi(argv[4]), reuse_every = atoi(argv[5]);
     const char *in_pattern = argv[6], *motion_pattern = argv[7], *out_pattern = argv[8];
 
@@ -125,6 +131,7 @@ int main(int argc, char** argv) try {
     if (const char* shaders = std::getenv("RUN_SEQUENCE_FAST_SHADERS")) {
         nr::renodx::StageConfig sc{};
         sc.shaders=shaders;sc.width=width;sc.height=height;sc.nr_width=nr_width;sc.nr_height=nr_height;sc.frame_format=format;
+        sc.settings=spatial_settings;sc.spatial=packed;
         sc.settings.passes_mode=std::getenv("RUN_SEQUENCE_STAGE_SINGLE")?0:1;sc.settings.fast_method=0;
         sc.settings.intensity=controls.intensity;
         sc.settings.fast_interleaved_passes=std::getenv("RUN_SEQUENCE_FAST_PASSES")?atoi(std::getenv("RUN_SEQUENCE_FAST_PASSES")):3;
@@ -154,6 +161,7 @@ int main(int argc, char** argv) try {
                 if (motion.use) {e.motion=motion.motion;e.motion_scale_x=e.motion_scale_y=1.f;e.motion_x=e.motion_y=0;
                     e.motion_texture_width=e.motion.width;e.motion_texture_height=e.motion.height;}
                 if (motion.history.image) e.history=motion.history;
+                if(motion.depth.image) {e.depth=motion.depth;e.depth_x=e.depth_y=0;}
                 auto c=controls;if(motion.raw){c.intensity=1.f;runtime->set_style_grade(false);}
                 auto result=runtime->record_engine(cmd,e,c);
                 if(motion.raw) runtime->set_style_grade(false);

@@ -22,7 +22,7 @@ stage=$(mktemp -d "$out/package.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p -- "$stage/OptiScaler/plugins" "$stage/dlssnr-amd/shaders/renodx" "$stage/licenses"
 cp -- "$asi/dlssnr-amd.asi" "$stage/OptiScaler/plugins/"
-for pass in prepare residual convert motion upscale sharpen aoprep aomipall aomain aofilter aotemporal aocacao aolut aocurve aocompose; do
+for pass in prepare residual unwarp convert motion upscale sharpen aoprep aomipall aomain aofilter aotemporal aocacao aolut aocurve aocompose; do
     [[ -f "$asi/shaders/renodx/renodx_ditto_$pass.spv" ]] || { echo "missing Ditto Relight $pass shader" >&2; exit 1; }
 done
 cp -- "$asi/shaders/renodx"/renodx_ditto_*.spv "$stage/dlssnr-amd/shaders/renodx/"

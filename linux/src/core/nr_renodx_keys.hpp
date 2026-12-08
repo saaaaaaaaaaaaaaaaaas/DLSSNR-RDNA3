@@ -18,6 +18,7 @@ struct Key {
     const char* label;
     const char* help;
     const char* items;   // combo items, NUL-separated (ImGui::Combo), or none
+    const char* order = nullptr;   // the menu's order of the items' values (digits), or none: the items' own order
 };
 inline constexpr Key kKeys[] = {
     {"Enabled", kBool, 0, 0.0f, 0.0f, 0.0f, "Neural Rendering", "RenoDX style (restart)", "Enabled. Switches RenoDX-style processing; takes effect after a game restart.", nullptr},
@@ -159,12 +160,27 @@ inline constexpr Key kKeys[] = {
     {"NRDittoSharpness", kFloat, 2, 0.f, 1.f, 1.f, "Ditto Relight", "SR sharpness", "Ditto SR sharpness level. 0 disables sharpening; 1 is the default.", nullptr},
 #endif
     // drawn right under NeuralUplift (nr_control_ui.hpp draw_renodx), with its state; appended here: the indices stay
-    {"NRFrameReuse", kBool, 0, 0.f, 0.f, 0.f, "Neural Rendering", "Frame reuse", "NRFrameReuse. At Present, NR runs on alternate frames. Each intermediate frame uses both neighbouring NR results and the game's motion vectors. The network work is split across the pair. Each picture is shown two frames late after startup. Frame reuse and Interleaved cannot be combined.", nullptr},
+    {"NRFrameReuse", kBool, 0, 0.f, 0.f, 0.f, "Neural Rendering", "Frame reuse", "NRFrameReuse. NR runs on part of the frames; the frames between are rebuilt from NR results and the game's motion vectors (Mode).", nullptr},
     // drawn under NRFastInterleavedPreset (nr_control_ui.hpp), with its hint line; appended here: the indices stay
     {"NRFastInterleavedDepthDisocclusion", kBool, 0, 0.f, 0.f, 1.f, "Passes", "Depth disocclusion check", "NRFastInterleavedDepthDisocclusion. Interleaved also uses the game's depth to find surfaces that just came into view (on by default; off: only the motion vectors and colours find them).", nullptr},
     // drawn in the Network group after NRNoiseEveryFrame (the group's keys in table order); appended here: the indices stay
     {"NRPreHistory", kBool, 0, 0.f, 0.f, 1.f, "Network", "Pre history", "NRPreHistory. The network's input block also reads its previous answer, moved along the motion vectors, as NVIDIA's DLL does (default). Off: it sees this frame only. Without motion vectors there is no history either way (diagnostic).", nullptr},
     {"NRPostHistory", kFloat, 2, 0.f, 1.f, 1.f, "Network", "Post history", "NRPostHistory. How much the network's output block blends its previous answer, moved along the motion vectors, into this one: 1 = as NVIDIA's DLL (default), 0 = off. Without motion vectors there is no history either way (diagnostic).", nullptr},
+    // the Peripheral compression group, drawn after Resolution (nr_control_ui.hpp draw_renodx); appended here: the indices stay
+    {"NRSpatialCompression", kBool, 0, 0.0f, 0.0f, 0.0f, "Peripheral compression", "Peripheral compression", "NRSpatialCompression. The network sees the centre band at full density and the periphery compressed: faster, the edges of the picture get less of NR.", nullptr},
+    {"NRSpatialCenterX", kFloat, 1, 1.0f, 99.0f, 80.0f, "Peripheral compression", "Centre width %", "NRSpatialCenterX. The full-density band's width, percent of the frame.", nullptr},
+    {"NRSpatialCenterY", kFloat, 1, 1.0f, 99.0f, 80.0f, "Peripheral compression", "Centre height %", "NRSpatialCenterY.", nullptr},
+    {"NRSpatialWorkX", kFloat, 1, 25.0f, 100.0f, 90.0f, "Peripheral compression", "Work width %", "NRSpatialWorkX. The packed picture's width, percent of the frame; above the centre band.", nullptr},
+    {"NRSpatialWorkY", kFloat, 1, 25.0f, 100.0f, 90.0f, "Peripheral compression", "Work height %", "NRSpatialWorkY.", nullptr},
+    {"NRSpatialOffsetX", kFloat, 1, -50.0f, 50.0f, 0.0f, "Peripheral compression", "Centre offset X %", "NRSpatialOffsetX. Moves the centre band.", nullptr},
+    {"NRSpatialOffsetY", kFloat, 1, -50.0f, 50.0f, 0.0f, "Peripheral compression", "Centre offset Y %", "NRSpatialOffsetY.", nullptr},
+    {"NRSpatialShiftX", kFloat, 1, -50.0f, 50.0f, 0.0f, "Peripheral compression", "Work shift X %", "NRSpatialShiftX. Moves the room between the sides (clamped to what they have).", nullptr},
+    {"NRSpatialShiftY", kFloat, 1, -50.0f, 50.0f, 0.0f, "Peripheral compression", "Work shift Y %", "NRSpatialShiftY.", nullptr},
+    {"NRSpatialUpsample", kUint, 0, 0.0f, 1.0f, 0.0f, "Peripheral compression", "Upsampling", "NRSpatialUpsample. How NR's change is enlarged back from the compressed picture. Edge-aware (default): it stays on its own side of an object's edge. Bilinear: spread evenly across edges, as the wilsjo2 style does. Ditto Relight selected in Resolution > Upsampling keeps its own guided reconstruction.", "Edge-aware\0Bilinear\0"},
+    // (drawn in the layer page's Frame reuse group with NRFrameReuse - draw_frame_reuse_in; appended: the indices stay)
+    {"NRFrameReuseMode", kUint, 0, 0.0f, 3.0f, 0.0f, "Neural Rendering", "Mode", "NRFrameReuseMode. Bidirectional: each frame between is rebuilt from the NR results before and after it and the game's motion vectors; the picture is shown two frames late. Unidirectional: each frame between is rebuilt from the earlier NR results and the game's motion vectors only; no picture delay is added. It is less accurate than Bidirectional in fast motion, newly revealed areas and translucent HUDs. Split: the network's work is spread over the frames. Unsplit: the network runs whole on one frame, and its result is shown at once. With several passes, Split reuses pass 1 only and runs the passes after it on every frame, with one more network working memory (about 0.2 GB at 1080p, 0.7 GB at 4K). Unsplit reuses the whole stack, as Bidirectional does. Bidirectional, unsplit: as Bidirectional, with the network run whole on one frame; the picture is shown one frame late.", "Bidirectional\0Unidirectional, split\0Unidirectional, unsplit\0Bidirectional, unsplit\0", "0321"},
+    {"NRFrameReuseFrames", kUint, 0, 1.0f, 7.0f, 1.0f, "Neural Rendering", "Reused frames", "NRFrameReuseFrames. Unidirectional only. The frames reused after each NR frame; 1 = NR on every other frame. More is faster, with lower picture quality.", nullptr},
+    {"NRFrameReusePacing", kBool, 0, 0.0f, 0.0f, 1.0f, "Neural Rendering", "Even frame pacing", "NRFrameReusePacing. Holds the lighter frames so every frame reaches the screen at the same interval (no alternating long and short frames). Best with Anti-Latency on.", nullptr},
 };
 inline constexpr int kCount = int(sizeof kKeys / sizeof kKeys[0]);
 }  // namespace nr::renodx_keys

@@ -1,0 +1,56 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+// Unpack the signed neural edit onto Ditto's uniform grid. Its temporal kernels
+// must never interpret peripheral compression as camera motion or geometry.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform texture2D proxy;
+layout(binding=1) uniform texture2D neural;
+layout(binding=2) uniform texture2D reference;
+layout(binding=3) uniform texture2D packed_depth;
+layout(binding=4) uniform texture2D full_depth;
+layout(binding=5,rgba16f) uniform writeonly image2D uniform_proxy;
+layout(binding=6,rgba16f) uniform writeonly image2D uniform_neural;
+layout(push_constant) uniform Push {
+    uvec2 size, frame; uint linear_reference, inverted; uvec2 pad; vec4 fov[6];
+} pc;
+#include "../renodx-prep/fov_map.glsl"
+const float ratio_floor=1.0/1024.0;
+vec3 decode(vec3 x) { return mix(x/12.92,pow(max((x+.055)/1.055,0.0),vec3(2.4)),greaterThan(x,vec3(.04045))); }
+vec3 encode(vec3 x) { return mix(12.92*x,1.055*pow(max(x,0.0),vec3(1.0/2.4))-.055,greaterThan(x,vec3(.0031308))); }
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p,ivec2(pc.size)))) return;
+    vec2 frame_pos=(vec2(p)+.5)*vec2(pc.frame)/vec2(pc.size);
+    ivec2 fp=clamp(ivec2(frame_pos),ivec2(0),ivec2(pc.frame)-1);
+    vec3 ref=texelFetch(reference,fp,0).rgb;
+    vec3 original=pc.linear_reference!=0u?ref:decode(ref);
+    float guide=log2(max(dot(max(original,0.0),vec3(.2126,.7152,.0722)),1e-8));
+    float z=texelFetch(full_depth,fp,0).r;
+    if(pc.inverted==0u) z=1.0-z;
+    vec2 at=FOV_TO_NET(frame_pos)-.5;
+    ivec2 base=ivec2(floor(at)),last=ivec2(pc.size)-1;
+    vec3 sum=vec3(0),proxy_sum=vec3(0),best_edit=vec3(0),best_proxy=vec3(0);
+    float ws=0.0,best=1e30;
+    for(int y=-1;y<=2;y++) for(int x=-1;x<=2;x++) {
+        ivec2 q=clamp(base+ivec2(x,y),ivec2(0),last);
+        vec4 n=texelFetch(neural,q,0);
+        vec3 pr=decode(texelFetch(proxy,q,0).rgb);
+        vec3 edit=log2(max(decode(n.rgb),ratio_floor))-log2(max(pr,ratio_floor));
+        float qz=texelFetch(packed_depth,q,0).r;
+        if(pc.inverted==0u) qz=1.0-qz;
+        float dz=abs(qz-z)/max(.00001,.04*max(abs(z),.00001));
+        float dg=guide-n.a;
+        vec2 d=vec2(base+ivec2(x,y))-at;
+        float score=dz*dz+dg*dg+.05*dot(d,d);
+        float w=exp(-2.0*(dot(d,d)+dg*dg+dz*dz));
+        sum+=w*edit;proxy_sum+=w*pr;ws+=w;
+        if(score<best) { best=score;best_edit=edit;best_proxy=pr; }
+    }
+    vec3 edit=ws>1e-6?sum/ws:best_edit;
+    vec3 pr=ws>1e-6?proxy_sum/ws:best_proxy;
+    vec3 gain=exp2(clamp(edit,vec3(-8),vec3(8)));
+    vec3 answer=mix(pr+ratio_floor*(gain-1.0),pr*gain,greaterThanEqual(pr,vec3(ratio_floor)));
+    imageStore(uniform_proxy,p,vec4(encode(pr),1));
+    imageStore(uniform_neural,p,vec4(encode(answer),guide));
+}

@@ -19,10 +19,17 @@ void retire_ditto_pass(DittoPass& pass) {
 void retire_ditto() {
     for (auto& pass : dittos) retire_ditto_pass(pass);
     dittos.clear();
+    retire(ditto_uniform_proxy); retire(ditto_uniform_neural);
     for (Image* im : {&ditto_depth, &ditto_motion, &ditto_result, &ditto_change, &ditto_edit, &ditto_full_depth, &ditto_full_motion}) retire(*im);
     retire_relight();
 }
 void ensure_ditto(VkCommandBuffer cmd, uint32_t passes) {
+    if (cfg.spatial.active) {
+        if (!programs[kDittoUnwarp].pipeline) load(programs[kDittoUnwarp], "ditto_unwarp", 128);
+        const VkImageUsageFlags rw = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+        ensure(cmd, ditto_uniform_proxy, cfg.nr_width, cfg.nr_height, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
+        ensure(cmd, ditto_uniform_neural, cfg.nr_width, cfg.nr_height, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
+    }
     if (!programs[kDittoResidual].pipeline || !ditto_constants) {
         // The old prepare shader downsampled a decoded frame. Reject that ABI instead of silently using it here.
         const auto code = read_spirv(cfg.shaders + "/renodx_ditto_prepare.spv");
@@ -180,6 +187,18 @@ void prepare_ditto(VkCommandBuffer cmd, const StageFrame& fr, Borrow*& slot, uin
 }
 void run_ditto(VkCommandBuffer cmd, uint32_t pass_number, const StageFrame& fr, bool reset, VkImageView neural_view, VkImageView reference_view) {
     DittoPass& pass = dittos.at(pass_number);
+    VkImageView proxy_view = proxy.view;
+    if (cfg.spatial.active) {
+        struct UnwarpPush { uint32_t size[2], frame[2], linear, inverted, pad[2]; float fov[6][4]; } u{
+            {cfg.nr_width, cfg.nr_height}, {cfg.width, cfg.height}, uint32_t(hdr != 0), uint32_t(fr.depth_inverted), {0,0}, {}};
+        static_assert(sizeof u == 128);
+        std::memcpy(u.fov, cfg.spatial.fov, sizeof u.fov);
+        dispatch(cmd, kDittoUnwarp, S(kDittoUnwarp, {{0,proxy.view}, {1,neural_view}, {2,reference_view},
+            {3,fov_depth.view}, {4,ditto_full_depth.view}, {5,ditto_uniform_proxy.view}, {6,ditto_uniform_neural.view}}),
+            &u, sizeof u, (cfg.nr_width+7)/8, (cfg.nr_height+7)/8);
+        proxy_view = ditto_uniform_proxy.view;
+        neural_view = ditto_uniform_neural.view;
+    }
     const auto f = nr::ditto::neural_frame(cfg.nr_width, cfg.nr_height, cfg.width, cfg.height,
         fr.render_width, fr.render_height, fr.jitter_x, fr.jitter_y, fr.jittered_motion, fr.depth_inverted);
     DittoConstants c{};
@@ -195,7 +214,7 @@ void run_ditto(VkCommandBuffer cmd, uint32_t pass_number, const StageFrame& fr, 
     static_assert(sizeof(ResidualPush)==40);
     ResidualPush rp{{cfg.nr_width, cfg.nr_height}, {cfg.nr_width, cfg.nr_height}, {}, 0,
                     uint32_t(hdr != 0) | (fr.depth_inverted ? 2u : 0u),settings.reconstruction_light,settings.reconstruction_detail};
-    const auto residual_views = [&] { return std::map<uint32_t, VkImageView>{{0, proxy.view}, {1, neural_view},
+    const auto residual_views = [&] { return std::map<uint32_t, VkImageView>{{0, proxy_view}, {1, neural_view},
         {2, reference_view}, {3, ditto_result.view}, {4, ditto_depth.view}, {5, ditto_full_depth.view},
         {6, ditto_edit.view}, {7, up_proxy.view}, {8, ph16.view}, {9,ditto_full_motion.view}}; };
     dispatch(cmd, kDittoResidual, S(kDittoResidual, residual_views()), &rp, sizeof rp,
