@@ -140,6 +140,17 @@ def main():
     neural_shader = 'dlssnr-amd/shaders/renodx/renodx_ditto_residual.spv'
     if neural_shader not in hashes:
         raise ValueError('missing neural reconstruction shader')
+    peripheral_shaders = {
+        'dlssnr-amd/shaders/renodx/renodx_ditto_unwarp.spv',
+        'dlssnr-amd/shaders/renodx/renodx_fov_guides.spv',
+        'dlssnr-amd/shaders/renodx/renodx_legacy_encode_fov.spv',
+        'dlssnr-amd/shaders/renodx/renodx_v6_encode_fov.spv',
+        'dlssnr-amd/shaders/renodx/renodx_look_compose_fov.spv',
+        'dlssnr-amd/shaders/frame-reuse/uni_field.spv',
+        'dlssnr-amd/shaders/frame-reuse/uni_display.spv',
+    }
+    if not peripheral_shaders.issubset(hashes):
+        raise ValueError('missing peripheral/reuse shaders: ' + ', '.join(sorted(peripheral_shaders - hashes.keys())))
     for name, text in ini.items():
         config = configparser.ConfigParser(interpolation=None)
         config.read_string(text)
@@ -161,6 +172,7 @@ def main():
                 relative = Path(name).relative_to(directory)
                 if len(relative.parts) == 1 or relative.parts[0] in ('temporal', 'runtime') or name == neural_shader:
                     shader_names.append(name)
+    shader_names = sorted(set(shader_names) | peripheral_shaders)
     # Only private audit files are extracted, never anything into a game folder.
     scratch = args.out / '.audit'
     scratch.mkdir(exist_ok=False)
