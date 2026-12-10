@@ -1245,6 +1245,20 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
         static int interval=std::clamp(std::atoi(ini.get("Temporal","Interval","2").c_str()),2,4);
         ImGui::SliderInt(tr("Full NR interval"),&interval,2,4);
         if(ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","Interval",std::to_string(interval));
+        int histories=std::clamp(std::atoi(ini.get("Temporal","HistoryFrames","2").c_str()),1,2)-1;
+        if(ImGui::Combo(tr("Previous histories"),&histories,"1 (original)\0" "2 (t-1 and t-2)\0"))
+            ini.set("Temporal","HistoryFrames",std::to_string(histories+1));
+        ini_flag(ini,"Optical Flow Lite","Temporal","OpticalFlowLite","0",
+                 "Refines fine-detail motion using current and previous NR inputs. Lighting follows engine vectors. Off + one history restores original reconstruction.");
+        std::string flow_text=ini.get("Temporal","OpticalFlowLite","0");
+        for(char& ch:flow_text) ch=char(std::tolower(static_cast<unsigned char>(ch)));
+        const bool flow=flow_text=="1"||flow_text=="true"||flow_text=="on"||flow_text=="yes";
+        ImGui::BeginDisabled(!flow);
+        const int resolution=std::atoi(ini.get("Temporal","OpticalFlowResolution","50").c_str());
+        int flow_size=resolution<=25?0:resolution<=50?1:2;
+        if(ImGui::Combo(tr("Optical flow resolution"),&flow_size,"25% of NR input\0" "50% of NR input\0" "100% of NR input\0"))
+            ini.set("Temporal","OpticalFlowResolution",std::to_string(flow_size==0?25:flow_size==1?50:100));
+        ImGui::EndDisabled();
         for(const char* key:{"DepthTolerance","ColorTolerance"}) {
             static std::map<std::string,float> pending;
             if(!pending.count(key)) pending[key]=nr::parse_float(ini.get("Temporal",key,key[0]=='D'?"0.05":"0.08"),0.05f);

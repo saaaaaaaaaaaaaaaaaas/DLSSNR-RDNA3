@@ -64,6 +64,11 @@ float number(const std::string& v, float lo, float hi, float def) {
 
 void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::string& value) {
     if(key=="interval") t.interval=std::clamp(nr::parse_integer<int>(value,t.interval),2,4);
+    else if(key=="historyframes") t.history_frames=std::clamp(nr::parse_integer<int>(value,t.history_frames),1,2);
+    else if(key=="opticalflowresolution") {
+        const int r=nr::parse_integer<int>(value,t.optical_flow_resolution);
+        t.optical_flow_resolution=r<=25?25:r<=50?50:100;
+    }
     else if(key=="depthtolerance") t.depth=number(value,0,1,t.depth);
     else if(key=="colortolerance") t.color=number(value,0.001f,1,t.color);
     else if(auto b=parse_bool(value)) {
@@ -71,6 +76,7 @@ void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::st
         else if(key=="holefill") t.hole_fill=*b;
         else if(key=="confidence") t.confidence=*b;
         else if(key=="gputiming") t.gpu_timing=*b;
+        else if(key=="opticalflowlite") t.optical_flow_lite=*b;
     }
 }
 
@@ -2007,8 +2013,14 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "HoleFill = %d\n"
         "Confidence = %d\n"
         "; Confidence debug view: green detail, red rejected/filled history.\n"
-        "GpuTiming = %d\n",
-        int(t.enabled),t.interval,double(t.depth),double(t.color),int(t.hole_fill),int(t.confidence),int(t.gpu_timing));
+        "GpuTiming = %d\n"
+        "HistoryFrames = %d\n"
+        "; 1: original reconstruction; 2: analyze t-1 and t-2 using composed engine motion.\n"
+        "OpticalFlowLite = %d\n"
+        "OpticalFlowResolution = %d\n"
+        "; Local fine-detail motion correction. Resolution: 25, 50 or 100 percent of NR input.\n",
+        int(t.enabled),t.interval,double(t.depth),double(t.color),int(t.hole_fill),int(t.confidence),int(t.gpu_timing),
+        t.history_frames,int(t.optical_flow_lite),t.optical_flow_resolution);
 }
 
 bool PreprocessFile::poll(const std::string& path, PreprocessConfig& out) {

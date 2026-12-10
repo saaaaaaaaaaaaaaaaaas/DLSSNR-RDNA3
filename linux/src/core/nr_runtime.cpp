@@ -591,7 +591,7 @@ struct Runtime::Impl {
 #if NR_ARCH_RDNA3
     std::filesystem::path seamless_shaders;
     std::shared_ptr<TemporalClock> seamless_clock;
-    nrvk::Kernel seamless_pipeline;
+    nrvk::Kernel seamless_pipeline, seamless_pair_pipeline, flow_lite_pipeline;
     std::map<uint64_t, std::unique_ptr<SeamlessHistory>> seamless;
     struct RetiredTemporal { std::unique_ptr<SeamlessHistory> history; nr::gpu::Uses uses; };
     std::vector<RetiredTemporal> retired_temporal;
@@ -1320,6 +1320,8 @@ struct Runtime::Impl {
 #if NR_ARCH_RDNA3
         seamless.clear(); retired_temporal.clear();
         if(seamless_pipeline.device) seamless_pipeline.destroy();
+        if(seamless_pair_pipeline.device) seamless_pair_pipeline.destroy();
+        if(flow_lite_pipeline.device) flow_lite_pipeline.destroy();
 #endif
         for (auto& d : direct_ring) {
             direct_slot_release(d);
@@ -2266,6 +2268,14 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         impl_->seamless_pipeline.create(s.ctx,(adapters/"runtime_seamless.spv").string(),{},sizeof(SeamlessHistory::Push),
             {&s.tex_in,&s.surf0,&t.flow[0],&t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,
              &t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0});
+        SeamlessHistory::check_extension(adapters/"runtime_seamless_pair.spv",26,76);
+        SeamlessHistory::check_extension(adapters/"runtime_flow_lite.spv",5,44);
+        impl_->seamless_pair_pipeline.create(s.ctx,(adapters/"runtime_seamless_pair.spv").string(),{},sizeof(SeamlessHistory::PairPush),
+            {&s.tex_in,&s.surf0,&t.flow[0],&t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,
+             &t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,
+             &t.depth,&t.depth,&t.depth,&t.depth,&t.depth,&t.depth,&t.flow[0],&s.tex_in});
+        impl_->flow_lite_pipeline.create(s.ctx,(adapters/"runtime_flow_lite.spv").string(),{},sizeof(SeamlessHistory::FlowPush),
+            {&s.tex_in,&t.depth,&t.flow[0],&t.depth,&t.flow[0],&s.surf0});
 #else
         impl_->reuse_edit = s.ctx.image(mw, mh, VK_FORMAT_R16G16B16A16_SFLOAT, false);
         s.ctx.transition(impl_->reuse_edit, VK_IMAGE_LAYOUT_GENERAL);
@@ -3108,6 +3118,10 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
     reuse_frame=impl_->reuse && temporal && c.reuse_every>=2 && c.apply_model && !mask;
     if(reuse_frame) {
         auto& state=impl_->seamless[temporal->feature];
+        if(state&&state->ctx&&!state->matches(c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution)) {
+            auto replacement=std::make_unique<SeamlessHistory>();replacement->cadence=state->cadence;
+            impl_->retired_temporal.push_back({std::move(state),impl_->gpu_uses});state=std::move(replacement);
+        }
         if(!state) state=std::make_unique<SeamlessHistory>();
         seamless=state.get();
         const std::array<float,7> settings{float(c.style),c.local_tone,c.local_structure,c.skin_structure,
@@ -3622,7 +3636,13 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
 #if NR_ARCH_RDNA3
     SeamlessHistory::Push seamless_push{};
     if(seamless) {
-        if(!seamless->ctx) seamless->create(s.ctx,impl_->seamless_shaders,s.tex_in,s.surf0,t.flow[0],t.depth);
+        if(!seamless->ctx) {
+            seamless->create(s.ctx,impl_->seamless_shaders,s.tex_in,s.surf0,t.flow[0],t.depth,
+                             c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution);
+            nr::logf("[nr] temporal: %d previous histories, Optical Flow Lite %s, flow resolution %d%% of NR input (%ux%u)",
+                     c.temporal.history_frames,c.temporal.optical_flow_lite?"on":"off",c.temporal.optical_flow_resolution,
+                     seamless->flow_field.w,seamless->flow_field.h);
+        }
         seamless_push={s.tex_in.w,s.tex_in.h,0,uint32_t(seamless->have && flow_open && !temporal->reset),
             engine?engine->motion_scale_x:1.f,engine?engine->motion_scale_y:1.f,c.temporal.depth,c.temporal.color,
             uint32_t(game_depth && !impl_->depth_unread),uint32_t(engine && engine->depth_inverted),

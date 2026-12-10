@@ -1,0 +1,106 @@
+#version 460
+// Local Lucas-Kanade refinement around engine motion. Inputs are pre-NR frames;
+// zero-mean log luminance avoids feeding neural lighting back into motion.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D shown;
+layout(binding=1) uniform sampler2D previous_guide;
+layout(binding=2,rg32f) uniform readonly image2D motion;
+layout(binding=3) uniform sampler2D depth;
+layout(binding=4,rg32f) uniform image2D features;
+layout(binding=5,rgba32f) uniform writeonly image2D flow;
+layout(push_constant) uniform Push {
+    uint width,height,mode,valid,divisor;
+    float scale_x,scale_y,depth_tolerance,color_tolerance;
+    uint has_depth,reversed_z,abi;
+} pc;
+bool finite2(vec2 v) {return !any(isnan(v))&&!any(isinf(v));}
+bool finite3(vec3 v) {return !any(isnan(v))&&!any(isinf(v));}
+float luminance(vec3 v) {return dot(max(v,vec3(0)),vec3(.2126,.7152,.0722));}
+ivec2 bounded(ivec2 p) {return clamp(p,ivec2(0),ivec2(pc.width,pc.height)-1);}
+bool inside(vec2 p) {return all(greaterThanEqual(p,vec2(0)))&&all(lessThan(p,vec2(pc.width,pc.height)));}
+float z_at(ivec2 p) {
+    if(pc.has_depth==0u) return 0;
+    ivec2 sz=textureSize(depth,0);
+    return texelFetch(depth,clamp(ivec2((vec2(p)+.5)/vec2(pc.width,pc.height)*vec2(sz)),ivec2(0),sz-1),0).r;
+}
+float surface(vec3 a,vec3 b,float za,float zb) {
+    if(!finite3(a)||!finite3(b)) return 0;
+    vec3 ca=a/max(luminance(a),.001),cb=b/max(luminance(b),.001);
+    float chroma=max(max(abs(ca.x-cb.x),abs(ca.y-cb.y)),abs(ca.z-cb.z));
+    float w=1-smoothstep(max(pc.color_tolerance,.001),2*max(pc.color_tolerance,.001),chroma);
+    if(pc.has_depth!=0u&&pc.depth_tolerance>0) {
+        if(isnan(za)||isinf(za)||isnan(zb)||isinf(zb)) return 0;
+        float da=pc.reversed_z!=0u?za:1-za,db=pc.reversed_z!=0u?zb:1-zb;
+        float e=abs(da-db)/max(max(abs(da),abs(db)),.001);
+        w*=1-smoothstep(pc.depth_tolerance,2*pc.depth_tolerance,e);
+    }
+    return w;
+}
+vec2 feature_at(vec2 q) {
+    ivec2 b=ivec2(floor(q)),sz=imageSize(features);vec2 f=fract(q);
+    vec2 a=imageLoad(features,clamp(b,ivec2(0),sz-1)).xy;
+    vec2 c=imageLoad(features,clamp(b+ivec2(1,0),ivec2(0),sz-1)).xy;
+    vec2 d=imageLoad(features,clamp(b+ivec2(0,1),ivec2(0),sz-1)).xy;
+    vec2 e=imageLoad(features,clamp(b+1,ivec2(0),sz-1)).xy;
+    return mix(mix(a,c,f.x),mix(d,e,f.x),f.y);
+}
+// Centered differences remove a common exposure offset from the patch.
+float fit(vec2 p,vec2 q,out vec2 step,out float texture_strength) {
+    vec2 sg=vec2(0),sgd=vec2(0);float sd=0,sdd=0;vec3 gg=vec3(0);
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+        vec2 o=vec2(x,y),t=q+o;
+        vec2 g=.5*vec2(feature_at(t+vec2(1,0)).y-feature_at(t-vec2(1,0)).y,
+                         feature_at(t+vec2(0,1)).y-feature_at(t-vec2(0,1)).y);
+        float d=feature_at(t).y-feature_at(p+o).x;
+        sg+=g;sd+=d;sdd+=d*d;sgd+=g*d;gg+=vec3(g.x*g.x,g.x*g.y,g.y*g.y);
+    }
+    gg-=vec3(sg.x*sg.x,sg.x*sg.y,sg.y*sg.y)/9;sgd-=sg*sd/9;
+    float det=gg.x*gg.z-gg.y*gg.y;
+    texture_strength=det/max(gg.x+gg.z,1e-8);
+    step=det>1e-7?-vec2(gg.z*sgd.x-gg.y*sgd.y,gg.x*sgd.y-gg.y*sgd.x)/det:vec2(0);
+    return max(sdd-sd*sd/9,0)/9;
+}
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy),sz=imageSize(features);
+    if(any(greaterThanEqual(p,sz))) return;
+    if(pc.mode==0u) {
+        vec2 sum=vec2(0);float count=0;
+        for(uint y=0;y<pc.divisor;y++) for(uint x=0;x<pc.divisor;x++) {
+            ivec2 t=p*int(pc.divisor)+ivec2(x,y);
+            if(any(greaterThanEqual(t,ivec2(pc.width,pc.height)))) continue;
+            vec3 a=texelFetch(shown,t,0).rgb;
+            vec3 b=pc.valid!=0u?texelFetch(previous_guide,t,0).rgb:a;
+            sum+=vec2(luminance(a),luminance(b));count++;
+        }
+        vec2 v=log2(max(sum/max(count,1),vec2(1.0/1024)));
+        imageStore(features,p,vec4(finite2(v)?v:vec2(0),0,0));return;
+    }
+    ivec2 center=bounded(p*int(pc.divisor)+ivec2(pc.divisor/2u));
+    float z=z_at(center);vec4 result=vec4(0,0,0,z);
+    if(pc.valid==0u||pc.abi!=1u) {imageStore(flow,p,result);return;}
+    ivec2 ms=imageSize(motion);
+    ivec2 mp=clamp(ivec2((vec2(center)+.5)/vec2(pc.width,pc.height)*vec2(ms)),ivec2(0),ms-1);
+    vec2 mv=imageLoad(motion,mp).xy*vec2(pc.scale_x,pc.scale_y)*vec2(pc.width,pc.height);
+    vec2 fp=vec2(p),seed=fp+mv/float(pc.divisor),q=seed;
+    if(!finite2(mv)||!inside(vec2(center)+mv)||any(lessThan(seed,vec2(2)))||any(greaterThanEqual(seed,vec2(sz)-2))) {
+        imageStore(flow,p,result);return;
+    }
+    vec2 step;float texture_strength;float before=fit(fp,seed,step,texture_strength);
+    // Exact engine motion, static patches and pure exposure changes need no
+    // iterative refinement. They would fail the improvement gate below anyway.
+    if(!(before>1e-5)) {imageStore(flow,p,result);return;}
+    for(int i=0;i<2;i++) {
+        if(texture_strength<1e-5||!finite2(step)) break;
+        q=seed+clamp(q-seed+clamp(step,vec2(-1),vec2(1)),vec2(-2),vec2(2));
+        if(i==0) fit(fp,q,step,texture_strength);
+    }
+    float after=fit(fp,q,step,texture_strength);
+    vec2 endpoint=vec2(center)+mv+(q-seed)*float(pc.divisor);
+    if(before>1e-5&&after<before*.85&&texture_strength>1e-5&&inside(endpoint)) {
+        vec3 c=texelFetch(shown,center,0).rgb;
+        vec4 g=texelFetch(previous_guide,bounded(ivec2(round(endpoint))),0);
+        float confidence=surface(c,g.rgb,z,g.a)*(1-after/max(before,1e-8));
+        if(confidence>.25) result=vec4((q-seed)*float(pc.divisor),confidence,z);
+    }
+    imageStore(flow,p,result);
+}

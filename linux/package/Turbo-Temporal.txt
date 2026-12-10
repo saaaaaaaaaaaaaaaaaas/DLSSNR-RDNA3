@@ -8,6 +8,12 @@ NR Control > Network > Seamless temporal NR controls this mode.
 In dlssnr-amd.ini, [Temporal] Enabled=0 runs full NR on every real frame.
 Interval accepts 2..4. Old [Reuse] settings are retired on RDNA3.
 
+HistoryFrames selects one (original) or two previous frames (default).
+OpticalFlowLite is off by default. Enable it to refine fine-detail motion;
+lighting keeps using engine motion. OpticalFlowResolution accepts 25, 50 or
+100 percent of the NR input dimensions (default 50). These are independent
+controls in the same NR Control section. One history + flow off is the baseline.
+
 Use the normal installer with your own DLL/models. No model is included.
 Motion results and remaining game/HDR/FG limitations are documented in
 RDNA3-SEAMLESS.md and RDNA3-SEAMLESS-VALIDATION.json.

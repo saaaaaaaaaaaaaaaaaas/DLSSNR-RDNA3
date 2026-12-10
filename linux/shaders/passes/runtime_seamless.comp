@@ -1,4 +1,7 @@
 #version 460
+#ifdef NR_TEMPORAL_PAIR
+#extension GL_GOOGLE_include_directive : require
+#endif
 // Causal Vulkan adaptation of the residual/validation ideas in optimizer-fps-dlss5
 // (Yuri Grib, MIT); see include/seamless/LICENSE.txt. No future frame or GPU->CPU
 // scheduling feedback. Gain/detail decomposition stays in the model input domain.
@@ -23,11 +26,27 @@ layout(binding=15, rgba16f) uniform image2D next_tone;
 layout(binding=16, rgba16f) uniform image2D next_target;
 layout(binding=17, rgba16f) uniform image2D next_statistics;
 layout(binding=18, rgba16f) uniform image2D fresh_gain;
+#ifdef NR_TEMPORAL_PAIR
+layout(binding=19) uniform sampler2D older_residual;
+layout(binding=20) uniform sampler2D older_guide;
+layout(binding=21) uniform sampler2D older_tone;
+layout(binding=22) uniform sampler2D older_target;
+layout(binding=23) uniform sampler2D older_statistics;
+layout(binding=24) uniform sampler2D previous_motion;
+layout(binding=25, rg32f) uniform writeonly image2D next_motion;
+layout(binding=26) uniform sampler2D lite_flow;
+#endif
 layout(push_constant) uniform Push {
     uint width, height, mode, valid; // 0 project; 1 full update; 2 skip update; 3 compose; 4 gain
     float scale_x, scale_y, depth_tolerance, color_tolerance;
     uint has_depth, reversed_z, fill, visualize;
-    uint round_u8, age, samples;
+    uint round_u8, age;
+#ifdef NR_TEMPORAL_PAIR
+    layout(offset=64) uint samples;
+    uint older_valid, flow_enabled, flow_divisor;
+#else
+    uint samples;
+#endif
 } pc;
 
 bool finite3(vec3 x) { return !any(isnan(x)) && !any(isinf(x)); }
@@ -84,6 +103,9 @@ void empty_projection(ivec2 p) {
     imageStore(projected,p,vec4(0));imageStore(projected_tone,p,vec4(0));
     imageStore(projected_target,p,vec4(0));imageStore(projected_statistics,p,vec4(0));
 }
+#ifdef NR_TEMPORAL_PAIR
+#include "include/seamless/pair.glsl"
+#else
 void reproject(ivec2 p) {
     if(pc.valid==0u) {empty_projection(p);return;}
     vec3 c=color_at(p);float d=depth_at(p);vec2 q=vec2(p)+vector_at(p);
@@ -112,6 +134,7 @@ void reproject(ivec2 p) {
     imageStore(projected_target,p,tw>1e-5?target/tw:vec4(0));
     imageStore(projected_statistics,p,tw>1e-5?stats/tw:vec4(0));
 }
+#endif
 vec4 fresh_low(ivec2 p) {
     vec3 c=color_at(p);float d=depth_at(p),ws=0,mean=0,mean2=0;vec3 sum=vec3(0);
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {

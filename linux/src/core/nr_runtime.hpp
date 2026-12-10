@@ -26,6 +26,9 @@ struct TemporalSettings {
     bool hole_fill = true;
     bool confidence = false;
     bool gpu_timing = true;
+    int history_frames = 2;
+    bool optical_flow_lite = false;
+    int optical_flow_resolution = 50; // percent of the NR input width/height
 };
 // Owned by the host session, shared by its cached runtimes. A resize/rebuild
 // invalidates image history but must not restart the real-frame cadence.

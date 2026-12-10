@@ -60,6 +60,24 @@ def check_interleaved_motion_shader(data, name):
         raise ValueError('Interleaved motion ABI mismatch: ' + name)
 
 
+def check_temporal_extension(data, name, count, last_offset):
+    words = struct.unpack('<' + 'I' * (len(data) // 4), data)
+    bindings, offsets, i = set(), set(), 5
+    while i < len(words):
+        n, op = words[i] >> 16, words[i] & 0xffff
+        if not n or i + n > len(words):
+            raise ValueError('malformed temporal shader: ' + name)
+        if op == 71 and n == 4 and words[i + 2] == 33:
+            bindings.add(words[i + 3])
+        if op == 72 and n == 5 and words[i + 3] == 35:
+            offsets.add(words[i + 4])
+        i += n
+    if bindings != set(range(count)) or last_offset not in offsets:
+        raise ValueError('temporal pair/flow ABI mismatch: ' + name)
+    if count == 27 and (64 not in offsets or 56 in offsets):
+        raise ValueError('pair shader must be rejected by the original host: ' + name)
+
+
 def check_neural_reconstruction_shader(data, name):
     words = struct.unpack('<' + 'I' * (len(data) // 4), data)
     bindings, strength, i = set(), False, 5
@@ -111,6 +129,10 @@ def main():
                     raise ValueError('runtime lacks the neural reconstruction ABI guard: ' + name)
             if name.endswith('/runtime/runtime_seamless.spv'):
                 check_residual_shader(data, name)
+            if name.endswith('/runtime/runtime_seamless_pair.spv'):
+                check_temporal_extension(data, name, 27, 76)
+            if name.endswith('/runtime/runtime_flow_lite.spv'):
+                check_temporal_extension(data, name, 6, 44)
             if name.endswith('/renodx/renodx_il_mv.spv'):
                 check_interleaved_motion_shader(data, name)
             if name.endswith('/renodx/renodx_ditto_residual.spv'):
@@ -135,6 +157,10 @@ def main():
     residual_names = {directory + '/runtime/runtime_seamless.spv' for directory in NETWORKS}
     if not residual_names.issubset(hashes) or len({hashes[name] for name in residual_names}) != 1:
         raise ValueError('all networks require the same residual lighting shader')
+    for module in ('runtime_seamless_pair.spv', 'runtime_flow_lite.spv'):
+        names = {directory + '/runtime/' + module for directory in NETWORKS}
+        if not names.issubset(hashes) or len({hashes[name] for name in names}) != 1:
+            raise ValueError('all networks require identical ' + module)
     if len(binaries) != 3 or len(ini) != 3:
         raise ValueError('missing runtime consumers or installer INIs')
     neural_shader = 'dlssnr-amd/shaders/renodx/renodx_ditto_residual.spv'

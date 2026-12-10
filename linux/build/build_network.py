@@ -233,9 +233,11 @@ def main():
             (out / 'block-routes.txt').write_text('\n'.join(lines) + '\n')
         (out / 'runtime').rmdir()
     else:
-        runtime = [k for k in RUNTIME if not k.startswith('runtime_reuse_')] + ['runtime_seamless'] if a.arch == 'rdna3' else RUNTIME
+        runtime = [k for k in RUNTIME if not k.startswith('runtime_reuse_')] + ['runtime_seamless', 'runtime_seamless_pair', 'runtime_flow_lite'] if a.arch == 'rdna3' else RUNTIME
         for k in runtime:
-            glslang(a.arch, R / 'linux/shaders/passes' / f'{k}.comp', [], out / 'runtime' / f'{k}.spv')
+            source = 'runtime_seamless' if k == 'runtime_seamless_pair' else k
+            defines = ['NR_TEMPORAL_PAIR=1'] if k == 'runtime_seamless_pair' else []
+            glslang(a.arch, R / 'linux/shaders/passes' / f'{source}.comp', defines, out / 'runtime' / f'{k}.spv')
     run_queued()
     print(f'{out}: {len(pipelines) + len(grade["pipelines"])} network pipelines, '
           f'{len(table["variants"]) + len(grade["variants"]) + len(MOTION)} temporal, '

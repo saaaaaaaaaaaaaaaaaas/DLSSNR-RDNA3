@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import shutil
 
-from audit_z1e_release import NETWORKS, ROOT, check_residual_shader
+from audit_z1e_release import NETWORKS, ROOT, check_residual_shader, check_temporal_extension
 
 
 def main():
@@ -19,6 +19,8 @@ def main():
             ap.error('all network variants must already use the Turbo profile')
     source = package / NETWORKS[0] / 'runtime'
     check_residual_shader((source / 'runtime_seamless.spv').read_bytes(), str(source))
+    for module, count, offset in (('runtime_seamless_pair.spv', 27, 76), ('runtime_flow_lite.spv', 6, 44)):
+        check_temporal_extension((source / module).read_bytes(), str(source / module), count, offset)
     # The runtime normally resolves adapters from the base network. Also ship
     # identical adapters with every variant, so partial shader updates cannot
     # leave a stale residual ABI in a variant folder.
