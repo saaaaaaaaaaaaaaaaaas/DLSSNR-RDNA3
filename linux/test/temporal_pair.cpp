@@ -1,0 +1,104 @@
+// Real Vulkan component oracle; no learned model. Production shaders and state.
+#define NR_DITTO_FIXTURE_LIBRARY
+#include "dittosr_stage.cpp"
+#include "nr_seamless.hpp"
+
+struct PairTest : Test {
+    nrvk::Context ctx;
+    static constexpr unsigned W=129,H=97; // partial flow cells and workgroups
+    nrvk::Context::Image shown,answer,motion,depth;
+    std::vector<float> src=std::vector<float>(W*H*4),out=src,mv=std::vector<float>(W*H*2),z=std::vector<float>(W*H,.7f);
+    PairTest() {
+        ctx.instance=host.instance;ctx.physical=host.physical;ctx.device=host.device;
+        ctx.queue=host.queue;ctx.family=host.queue_family;ctx.mem=mem;ctx.adopted=true;
+        shown=ctx.image(W,H,VK_FORMAT_R32G32B32A32_SFLOAT,true);
+        answer=ctx.image(W,H,VK_FORMAT_R32G32B32A32_SFLOAT,false);
+        motion=ctx.image(W,H,VK_FORMAT_R32G32_SFLOAT,false);
+        depth=ctx.image(W,H,VK_FORMAT_R32_SFLOAT,true);
+    }
+    ~PairTest(){for(auto* im:{&shown,&answer,&motion,&depth})ctx.destroy(*im);ctx.destroy();}
+    void upload(float shift,float velocity,bool flat=false) {
+        for(unsigned y=0;y<H;y++) for(unsigned x=0;x<W;x++) {
+            const unsigned i=y*W+x;const float u=float(x)-shift,v=float(y);
+            const float c=flat?.3f:.35f+.09f*std::sin(u*.19f)+.08f*std::cos(v*.23f)+.06f*std::sin((u+v)*.11f);
+            for(unsigned k=0;k<3;k++)src[4*i+k]=c;
+            src[4*i+3]=.375f;mv[2*i]=velocity/W;mv[2*i+1]=0;
+        }
+        ctx.upload(shown,src.data(),src.size()*4);ctx.upload(motion,mv.data(),mv.size()*4);ctx.upload(depth,z.data(),z.size()*4);
+        auto fresh=src;for(unsigned i=0;i<W*H;i++)for(unsigned k=0;k<3;k++)fresh[4*i+k]*=1.25f;
+        ctx.upload(answer,fresh.data(),fresh.size()*4);
+    }
+    nr::SeamlessHistory::Push push(nr::SeamlessHistory& h,bool valid=true) {
+        return {W,H,0,uint32_t(h.have&&valid),1,1,.05f,.08f,1,0,1,0,0,0};
+    }
+    void flow(const char* shaders,int resolution,bool flat) {
+        nr::SeamlessHistory h;h.create(ctx,shaders,shown,answer,motion,depth,2,true,resolution);
+        upload(0,0,flat);auto p=push(h);ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);h.finish(c,p,true);});
+        std::vector<_Float16> residual(W*H*4,0),corrected(residual.size()),original(residual.size()),tone(residual.size()),engine_tone(residual.size());
+        for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++) {
+            unsigned i=4*(y*W+x);residual[i]=_Float16(.03f*std::sin(x*.6f)+.02f*std::cos(y*.45f));residual[i+3]=1;
+        }
+        ctx.upload(h.residual[h.current],residual.data(),residual.size()*2);
+        upload(flat?0:1.6f,flat?0:-.4f,flat);p=push(h);
+        ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);});
+        ctx.download(h.projected,corrected.data(),corrected.size()*2);ctx.download(h.projected_tone,tone.data(),tone.size()*2);
+        h.flow_enabled=false;ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);});
+        ctx.download(h.projected,original.data(),original.size()*2);ctx.download(h.projected_tone,engine_tone.data(),engine_tone.size()*2);
+        assert(tone==engine_tone); // optical flow must never shift neural lighting
+        double detail_before=0,detail_after=0;
+        for(unsigned y=20;y<H-20;y++)for(unsigned x=20;x<W-20;x++) {
+            unsigned i=4*(y*W+x);float expected=.03f*std::sin((x-(flat?0:1.6f))*.6f)+.02f*std::cos(y*.45f);
+            detail_before+=std::pow(float(original[i])-expected,2);detail_after+=std::pow(float(corrected[i])-expected,2);
+        }
+        if(!flat) assert(detail_after<detail_before*.9);else assert(original==corrected);
+        h.flow_enabled=true;ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);h.finish(c,p,false);});
+        std::vector<float> flow(h.flow_field.w*h.flow_field.h*4);ctx.download(h.flow_field,flow.data(),flow.size()*4);
+        double before=0,after=0;unsigned accepted=0,count=0;
+        for(unsigned y=4;y+4<h.flow_field.h;y++)for(unsigned x=4;x+4<h.flow_field.w;x++) {
+            const unsigned i=4*(y*h.flow_field.w+x);
+            for(unsigned k=0;k<4;k++)assert(std::isfinite(flow[i+k]));
+            if(flat) {assert(flow[i]==0&&flow[i+1]==0&&flow[i+2]==0);continue;}
+            const float dx=flow[i+2]>.25f?flow[i]:0,dy=flow[i+2]>.25f?flow[i+1]:0;
+            before+=1.2*1.2;after+=(dx+1.2)*(dx+1.2)+dy*dy;count++;
+            accepted+=flow[i+2]>.25f;
+        }
+        ctx.download(answer,out.data(),out.size()*4);
+        for(unsigned i=0;i<out.size();i++) {assert(std::isfinite(out[i]));if(i%4==3)assert(out[i]==.375f);}
+        printf("FLOW resolution=%d flat=%d accepted=%u/%u rms_before=%g rms_after=%g detail_mse_ratio=%g lighting_exact=1\n",resolution,flat,accepted,count,
+               flat?0:std::sqrt(before/count),flat?0:std::sqrt(after/count),detail_after/std::max(detail_before,1e-12));
+        if(!flat) assert(accepted>count/4&&after<before*.65);
+    }
+    void older(const char* shaders) {
+        nr::SeamlessHistory h;h.create(ctx,shaders,shown,answer,motion,depth,2,false);
+        // Seed two valid frames with known residuals. Current -> t-1 = -3,
+        // t-1 -> t-2 = -1, so the expected older coordinate is x-4, not x-6.
+        for(unsigned f=0;f<2;f++) {
+            upload(0,f?-1:0,true);auto p=push(h);
+            ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);h.finish(c,p,true);});
+        }
+        std::vector<_Float16> r(W*H*4,0);
+        const unsigned old=(h.current+h.banks-1)%h.banks;
+        for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++){unsigned i=4*(y*W+x);r[i]=_Float16(float(x)*.001f);r[i+3]=1;}
+        ctx.upload(h.residual[old],r.data(),r.size()*2);
+        std::fill(r.begin(),r.end(),_Float16(0));ctx.upload(h.residual[h.current],r.data(),r.size()*2);
+        upload(0,-3,true);auto p=push(h);
+        ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);});ctx.download(h.projected,r.data(),r.size()*2);
+        for(unsigned y=8;y<H-8;y++)for(unsigned x=8;x<W-8;x++) {
+            const unsigned i=4*(y*W+x);assert(std::abs(float(r[i])-(x-4)*.001f)<.0002f);assert(float(r[i+3])>.8f);
+        }
+        // A cut must invalidate both histories, even though their data remains.
+        p.valid=0;ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);h.finish(c,p,false);});
+        ctx.download(h.projected,r.data(),r.size()*2);for(auto v:r)assert(v==0);
+        assert(h.valid_frames==1);
+        // Invalid vectors cannot fetch either history or propagate NaNs.
+        upload(0,0,true);std::fill(mv.begin(),mv.end(),std::nanf(""));ctx.upload(motion,mv.data(),mv.size()*4);p=push(h);
+        ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);h.finish(c,p,false);});
+        ctx.download(answer,out.data(),out.size()*4);for(auto v:out)assert(std::isfinite(v));
+        puts("OLDER composed motion, selective detail fallback, cut and invalid-vector checks passed");
+    }
+};
+int main(int argc,char** argv) try {
+    if(argc!=2){puts("usage: temporal-pair <runtime shaders>");return 2;}
+    PairTest t;t.older(argv[1]);for(int r:{25,50,100})for(bool flat:{false,true})t.flow(argv[1],r,flat);
+    puts("Temporal pair / Optical Flow Lite checks passed");return 0;
+} catch(const std::exception& e){fprintf(stderr,"%s\n",e.what());return 1;}

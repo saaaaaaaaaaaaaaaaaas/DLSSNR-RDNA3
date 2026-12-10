@@ -29,5 +29,8 @@ for name, method in [('optiscaler', 0), ('optiscaler-renodx', 0), ('addon', 1)]:
     assert cfg.getint('RenoDX', 'NRFastInterleavedPreset') == 1, name
     assert cfg.has_section('Temporal') and not cfg.has_section('Reuse'), name
     assert cfg.getint('Temporal', 'Interval') == 2, name
+    assert cfg.getint('Temporal', 'HistoryFrames') == 2, name
+    assert not cfg.getboolean('Temporal', 'OpticalFlowLite'), name
+    assert cfg.getint('Temporal', 'OpticalFlowResolution') == 50, name
 print('INI route defaults, Interleaved preset and temporal reuse: PASS')
 PY

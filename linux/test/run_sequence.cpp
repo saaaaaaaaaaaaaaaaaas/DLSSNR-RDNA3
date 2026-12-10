@@ -104,6 +104,9 @@ int main(int argc, char** argv) try {
     frame.feature = 1;
     nr::Controls controls;
     controls.reuse_every = reuse_every;
+    if(const char* x=std::getenv("RUN_SEQUENCE_HISTORIES")) controls.temporal.history_frames=std::atoi(x);
+    if(const char* x=std::getenv("RUN_SEQUENCE_FLOW")) controls.temporal.optical_flow_lite=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_FLOW_RESOLUTION")) controls.temporal.optical_flow_resolution=std::atoi(x);
     if (std::getenv("RUN_SEQUENCE_RENODX_RANGE")) controls.renodx_extended_range=true;
     if (const char* x=std::getenv("RUN_SEQUENCE_INTENSITY")) controls.intensity=std::strtof(x,nullptr);
     if (const char* x=std::getenv("RUN_SEQUENCE_TONE")) controls.local_tone=std::strtof(x,nullptr);
@@ -137,7 +140,9 @@ int main(int argc, char** argv) try {
         sc.settings.fast_interleaved_passes=std::getenv("RUN_SEQUENCE_FAST_PASSES")?atoi(std::getenv("RUN_SEQUENCE_FAST_PASSES")):3;
         scoped_fast_slots=sc.settings.fast_interleaved_passes;
         sc.settings.fast_interleaved_preset=std::getenv("RUN_SEQUENCE_FAST_PRESET")?atoi(std::getenv("RUN_SEQUENCE_FAST_PRESET")):1;
-        sc.settings.ditto_relight=false;sc.settings.look_upsample=std::getenv("RUN_SEQUENCE_DITTO_SCALE")?4:1;
+        sc.settings.ditto_relight=std::getenv("RUN_SEQUENCE_RELIGHT")!=nullptr;
+        sc.settings.ditto_before_nr=std::getenv("RUN_SEQUENCE_RELIGHT_AFTER")==nullptr;
+        sc.settings.look_upsample=std::getenv("RUN_SEQUENCE_DITTO_SCALE")?4:1;
         sc.settings.resolution_scale=scale;
         if (const char* x=std::getenv("RUN_SEQUENCE_DITTO_LIGHT")) sc.settings.reconstruction_light=std::strtof(x,nullptr);
         if (const char* x=std::getenv("RUN_SEQUENCE_DITTO_DETAIL")) sc.settings.reconstruction_detail=std::strtof(x,nullptr);
@@ -182,6 +187,11 @@ int main(int argc, char** argv) try {
     const int new_feature_at = std::getenv("RUN_SEQUENCE_NEWFEATURE") ? atoi(std::getenv("RUN_SEQUENCE_NEWFEATURE")) : -1;
     std::printf("%5s %8s %6s %6s %9s\n", "frame", "reused", "gated", "disp", "wall_ms");
     for (int i = 0; i < frames; ++i) {
+        if(const char* period=std::getenv("RUN_SEQUENCE_TEMPORAL_TOGGLE");period&&i>0&&i%std::max(1,atoi(period))==0) {
+            controls.temporal.history_frames=3-controls.temporal.history_frames;
+            controls.temporal.optical_flow_lite=!controls.temporal.optical_flow_lite;
+            controls.temporal.optical_flow_resolution=controls.temporal.optical_flow_resolution==50?25:50;
+        }
         if(const char* at=std::getenv("RUN_SEQUENCE_RECREATE");at && i==atoi(at))
             runtime=std::make_unique<nr::Runtime>(host,config,nr::ControlMaskConfig{},temporal);
         const bool new_feature = i == new_feature_at;

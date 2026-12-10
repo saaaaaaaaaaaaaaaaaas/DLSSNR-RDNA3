@@ -18,10 +18,19 @@ struct ResidualTest : Test {
         auto answer=ctx.image(W,H,VK_FORMAT_R32G32B32A32_SFLOAT,false);
         auto motion=ctx.image(W,H,VK_FORMAT_R32G32_SFLOAT,false);
         auto depth=ctx.image(W,H,VK_FORMAT_R32_SFLOAT,true);
-        nr::SeamlessHistory history;history.create(ctx,shaders,shown,answer,motion,depth);
+        const int histories=std::getenv("TEMPORAL_TEST_HISTORIES")?std::atoi(std::getenv("TEMPORAL_TEST_HISTORIES")):1;
+        const bool flow=std::getenv("TEMPORAL_TEST_FLOW")!=nullptr;
+        const int resolution=std::getenv("TEMPORAL_TEST_RESOLUTION")?std::atoi(std::getenv("TEMPORAL_TEST_RESOLUTION")):50;
+        nr::SeamlessHistory history;
+#ifdef TEMPORAL_LEGACY_HOST
+        history.create(ctx,shaders,shown,answer,motion,depth);
+#else
+        history.create(ctx,shaders,shown,answer,motion,depth,histories,flow,resolution);
+#endif
         nr::TemporalCadence cadence;
         std::vector<float> input(W*H*4),fresh(input.size()),actual(input.size()),mv(W*H*2,0),z(W*H);
         std::vector<double> errors,gains;double mse=0,alpha_error=0,peak_instability=0;unsigned samples=0;
+        uint64_t output_hash=14695981039346656037ull;
         for(unsigned f=0;f<F;f++) {
             const bool full=cadence.next(interval);
             const bool cut=kind=="cut"&&f==13;
@@ -43,6 +52,8 @@ struct ResidualTest : Test {
             nr::SeamlessHistory::Push p{W,H,0,uint32_t(history.have&&!cut),1,1,.05f,.08f,1,0,1,0,0,cadence.phase};
             ctx.one_shot([&](VkCommandBuffer cmd){history.project(cmd,p);history.finish(cmd,p,full);});
             ctx.download(answer,actual.data(),actual.size()*4);
+            const auto* bytes=reinterpret_cast<const unsigned char*>(actual.data());
+            for(size_t i=0;i<actual.size()*4;i++) {output_hash^=bytes[i];output_hash*=1099511628211ull;}
             double error=0,gain=0;unsigned count=0;
             for(unsigned y=8;y<H-8;y++) for(unsigned x=8;x<W-8;x++) {
                 const unsigned k=4*(y*W+x);
@@ -72,6 +83,7 @@ struct ResidualTest : Test {
         if(kind=="cut"||kind=="invalid") {steady.clear();for(unsigned f=18;f<F;f++)steady.push_back(errors[f]);}
         if(kind=="step") steady.assign(errors.begin()+32,errors.end());
         const double luma_rms=rms(steady),rgb_rms=std::sqrt(mse/samples);
+        printf("OUTPUT_HASH %s N=%u %016llx\n",kind.c_str(),interval,(unsigned long long)output_hash);
         printf("RESULT %s N=%u luma_rms_stops=%.8f rgb_rmse=%.8f alpha=%g instability=%g full=%llu reconstructed=%llu\n",kind.c_str(),interval,luma_rms,rgb_rms,alpha_error,peak_instability,(unsigned long long)cadence.full,(unsigned long long)cadence.reconstructed);fflush(stdout);
         assert(alpha_error==0&&cadence.full==F/interval&&cadence.unexpected==0);
 #ifndef RESIDUAL_BASELINE

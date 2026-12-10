@@ -1,0 +1,159 @@
+{
+  "source_baseline": "e9fdef5",
+  "implementation": "656c5cc",
+  "date": "2026-12-11",
+  "device": "AMD Ryzen Z1 Extreme (RADV PHOENIX)",
+  "glslang": "16.5.0",
+  "scope": "Linux RDNA3 Turbo, local ASI and shaders only",
+  "defaults": {
+    "history_frames": 2,
+    "optical_flow_lite": false,
+    "optical_flow_resolution": 50
+  },
+  "legacy_module_identical": true,
+  "runtime_spirv_sha256": {
+    "runtime_seamless.spv": "00e54d97711140feb6ddc126fa3d094cbc22ca3c266a38eb2a55daebed45c9ec",
+    "runtime_seamless_pair.spv": "4b5bc7f37e665a4f1fd799a7768248e3b5329c2ffaa677e832d8157421983f9d",
+    "runtime_flow_lite.spv": "d013fdd49d69e8bf3504651991b02d4af1e8643ecc9536ad8e0144dfc8e77b83"
+  },
+  "legacy_float_output_hashes_match": 21,
+  "legacy_float_frames": 1008,
+  "photometry_sequences_per_mode": 21,
+  "photometry_modes": [
+    "legacy",
+    "two-history",
+    "two-history-flow"
+  ],
+  "flow_oracle": [
+    {
+      "resolution_percent": 25,
+      "accepted": 404,
+      "tested": 425,
+      "rms_before_pixels": 1.2,
+      "rms_after_pixels": 0.532289,
+      "detail_mse_ratio": 0.116814
+    },
+    {
+      "resolution_percent": 50,
+      "accepted": 2319,
+      "tested": 2337,
+      "rms_before_pixels": 1.2,
+      "rms_after_pixels": 0.152127,
+      "detail_mse_ratio": 0.0143611
+    },
+    {
+      "resolution_percent": 100,
+      "accepted": 7292,
+      "tested": 10769,
+      "rms_before_pixels": 1.2,
+      "rms_after_pixels": 0.685175,
+      "detail_mse_ratio": 0.323203
+    }
+  ],
+  "motion_extent": [
+    640,
+    360
+  ],
+  "motion_frames_per_case": 24,
+  "baseline_rgba8_exact": {
+    "full_nr_frames": 24,
+    "legacy_reconstruction_frames": 24
+  },
+  "motion_rgb_rmse_codes_vs_full": {
+    "legacy": 1.1266714692123152,
+    "pair": 1.1268074472367264,
+    "flow-25": 1.12646551278973,
+    "flow-50": 1.1260719879770038,
+    "flow-100": 1.1262863337851952
+  },
+  "motion_gpu_timing_runs": {
+    "legacy": [
+      {
+        "full_ms": 34.09092411111111,
+        "reconstructed_ms": 3.0733594444444443
+      },
+      {
+        "full_ms": 34.26655566666667,
+        "reconstructed_ms": 3.0844826666666667
+      },
+      {
+        "full_ms": 34.210627333333335,
+        "reconstructed_ms": 3.072580111111111
+      }
+    ],
+    "pair": [
+      {
+        "full_ms": 34.04263266666666,
+        "reconstructed_ms": 3.153093111111111
+      },
+      {
+        "full_ms": 34.43449266666667,
+        "reconstructed_ms": 3.1732379999999996
+      },
+      {
+        "full_ms": 34.285819,
+        "reconstructed_ms": 3.162805
+      }
+    ],
+    "flow-25": [
+      {
+        "full_ms": 34.80248511111111,
+        "reconstructed_ms": 3.6567835555555552
+      },
+      {
+        "full_ms": 31.902357000000002,
+        "reconstructed_ms": 3.0595375555555555
+      },
+      {
+        "full_ms": 34.61398033333333,
+        "reconstructed_ms": 3.644088222222222
+      }
+    ],
+    "flow-50": [
+      {
+        "full_ms": 35.153431777777776,
+        "reconstructed_ms": 3.7093723333333335
+      },
+      {
+        "full_ms": 31.800665999999996,
+        "reconstructed_ms": 2.8242906666666667
+      },
+      {
+        "full_ms": 35.076000444444446,
+        "reconstructed_ms": 3.7657994444444447
+      }
+    ],
+    "flow-100": [
+      {
+        "full_ms": 31.114486888888887,
+        "reconstructed_ms": 3.1736255555555553
+      },
+      {
+        "full_ms": 34.011043666666666,
+        "reconstructed_ms": 3.8735109999999997
+      },
+      {
+        "full_ms": 35.52407844444444,
+        "reconstructed_ms": 4.278787555555556
+      }
+    ]
+  },
+  "gpu_timing_notes": "Validation off; three alternating-order runs; frames 6-23; clocks/power not fixed. Final surface fallback guard added after timing.",
+  "vulkan_sync_validation": "pass",
+  "ini_roundtrip_combinations": 12,
+  "integration": [
+    "controls toggled",
+    "runtime recreated",
+    "feature recreated",
+    "FG x4 ignored",
+    "Fast Interleaved preset 1 passes 3 N=3",
+    "Relight before NR + peripheral compression + reverse depth",
+    "Relight after NR + peripheral compression"
+  ],
+  "unchanged_renodx_spirv": 16,
+  "learned_sources_unchanged": true,
+  "game_validation": "not run",
+  "network_golden_suites": "not rebuilt; no learned arithmetic or graph/planner changes",
+  "artifacts": "artifacts/temporal-pair/local-update",
+  "raw_logs": "build/temporal-pair/"
+}
