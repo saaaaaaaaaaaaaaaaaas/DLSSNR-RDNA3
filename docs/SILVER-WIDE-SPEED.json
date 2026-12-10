@@ -1,0 +1,517 @@
+{
+  "source_base": "6511a1a",
+  "policy": "Owner prioritized maximum speed; additional image changes accepted",
+  "target": "AMD Ryzen Z1 Extreme / RADV PHOENIX / Mesa26.2.6-arch3.1",
+  "timings": {
+    "final-720p": {
+      "extent": [
+        1280,
+        720
+      ],
+      "rounds": 3,
+      "warmup": 8,
+      "timed_passes_per_process": 20,
+      "wide_ms": 56.538,
+      "maximum_ms": 45.382,
+      "time_reduction_percent": 19.731861756694613,
+      "throughput_gain_percent": 24.5824335639681,
+      "runs": [
+        {
+          "case": "wide_reference",
+          "round": 0,
+          "ms": 56.659,
+          "gpu_mhz": 2343.0,
+          "gpu_mcycles": 132.752037,
+          "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+          "deterministic": true
+        },
+        {
+          "case": "maximum",
+          "round": 0,
+          "ms": 45.222,
+          "gpu_mhz": 2355.0,
+          "gpu_mcycles": 106.49781,
+          "sha256": "9c2d865211b8d162a51bb3b5696b9d7cc9a46564454526d232a1a719361c4206",
+          "deterministic": true
+        },
+        {
+          "case": "maximum",
+          "round": 1,
+          "ms": 45.382,
+          "gpu_mhz": 2347.0,
+          "gpu_mcycles": 106.51155399999999,
+          "sha256": "9c2d865211b8d162a51bb3b5696b9d7cc9a46564454526d232a1a719361c4206",
+          "deterministic": true
+        },
+        {
+          "case": "wide_reference",
+          "round": 1,
+          "ms": 56.075,
+          "gpu_mhz": 2382.0,
+          "gpu_mcycles": 133.57065,
+          "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+          "deterministic": true
+        },
+        {
+          "case": "wide_reference",
+          "round": 2,
+          "ms": 56.538,
+          "gpu_mhz": 2358.0,
+          "gpu_mcycles": 133.31660399999998,
+          "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+          "deterministic": true
+        },
+        {
+          "case": "maximum",
+          "round": 2,
+          "ms": 46.255,
+          "gpu_mhz": 2305.0,
+          "gpu_mcycles": 106.61777500000001,
+          "sha256": "9c2d865211b8d162a51bb3b5696b9d7cc9a46564454526d232a1a719361c4206",
+          "deterministic": true
+        }
+      ]
+    },
+    "final-1080p": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "rounds": 3,
+      "warmup": 8,
+      "timed_passes_per_process": 20,
+      "wide_ms": 121.855,
+      "maximum_ms": 96.742,
+      "time_reduction_percent": 20.608920438225763,
+      "throughput_gain_percent": 25.958735606044936,
+      "runs": [
+        {
+          "case": "wide_reference",
+          "round": 0,
+          "ms": 119.703,
+          "gpu_mhz": 2350.0,
+          "gpu_mcycles": 281.30205,
+          "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+          "deterministic": true
+        },
+        {
+          "case": "maximum",
+          "round": 0,
+          "ms": 96.511,
+          "gpu_mhz": 2285.0,
+          "gpu_mcycles": 220.52763499999998,
+          "sha256": "b69fc0f0c67f0f9c5e5c59a501e9f1d0df82e1c6e5487530e36537f945f8847d",
+          "deterministic": true
+        },
+        {
+          "case": "maximum",
+          "round": 1,
+          "ms": 96.742,
+          "gpu_mhz": 2279.0,
+          "gpu_mcycles": 220.475018,
+          "sha256": "b69fc0f0c67f0f9c5e5c59a501e9f1d0df82e1c6e5487530e36537f945f8847d",
+          "deterministic": true
+        },
+        {
+          "case": "wide_reference",
+          "round": 1,
+          "ms": 121.855,
+          "gpu_mhz": 2290.0,
+          "gpu_mcycles": 279.04795,
+          "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+          "deterministic": true
+        },
+        {
+          "case": "wide_reference",
+          "round": 2,
+          "ms": 121.869,
+          "gpu_mhz": 2287.0,
+          "gpu_mcycles": 278.714403,
+          "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+          "deterministic": true
+        },
+        {
+          "case": "maximum",
+          "round": 2,
+          "ms": 97.765,
+          "gpu_mhz": 2252.0,
+          "gpu_mcycles": 220.16678,
+          "sha256": "b69fc0f0c67f0f9c5e5c59a501e9f1d0df82e1c6e5487530e36537f945f8847d",
+          "deterministic": true
+        }
+      ]
+    },
+    "witcher-1080p": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "rounds": 2,
+      "warmup": 8,
+      "timed_passes_per_process": 20,
+      "wide_ms": 122.9725,
+      "maximum_ms": 97.88900000000001,
+      "time_reduction_percent": 20.397649881070954,
+      "throughput_gain_percent": 25.624431754333976,
+      "runs": [
+        {
+          "case": "wide_reference",
+          "round": 0,
+          "ms": 122.277,
+          "gpu_mhz": 2280.0,
+          "gpu_mcycles": 278.79156,
+          "sha256": "95abe4bb822338f120bc2d2719b7268b9593e27255af57497acc69015177f089",
+          "deterministic": true
+        },
+        {
+          "case": "maximum",
+          "round": 0,
+          "ms": 97.301,
+          "gpu_mhz": 2263.0,
+          "gpu_mcycles": 220.192163,
+          "sha256": "a1a742bb00e4a8f1736781d2968cdca70550aaaca1720a63bcd781ceebeddadf",
+          "deterministic": true
+        },
+        {
+          "case": "maximum",
+          "round": 1,
+          "ms": 98.477,
+          "gpu_mhz": 2229.0,
+          "gpu_mcycles": 219.505233,
+          "sha256": "a1a742bb00e4a8f1736781d2968cdca70550aaaca1720a63bcd781ceebeddadf",
+          "deterministic": true
+        },
+        {
+          "case": "wide_reference",
+          "round": 1,
+          "ms": 123.668,
+          "gpu_mhz": 2237.0,
+          "gpu_mcycles": 276.645316,
+          "sha256": "95abe4bb822338f120bc2d2719b7268b9593e27255af57497acc69015177f089",
+          "deterministic": true
+        }
+      ]
+    }
+  },
+  "quality": {
+    "final-720p": {
+      "rgb_rmse": 0.04784331943199704,
+      "rgb_max_abs": 0.3028455078601837,
+      "rgb_psnr_db": 26.403573921117083,
+      "display_psnr_db": 26.398195702398723
+    },
+    "final-1080p": {
+      "rgb_rmse": 0.04480150141557298,
+      "rgb_max_abs": 0.31559163331985474,
+      "rgb_psnr_db": 26.974148628263812,
+      "display_psnr_db": 26.968860928122517
+    },
+    "witcher-1080p": {
+      "rgb_rmse": 0.06183680924890915,
+      "rgb_max_abs": 0.44827139377593994,
+      "rgb_psnr_db": 24.175058558166775,
+      "display_psnr_db": 24.17272901655903
+    }
+  },
+  "controls": {
+    "default_spirv_and_markers_byte_identical": true,
+    "default_raw_frames_byte_identical": 7,
+    "model_files_changed": false,
+    "motion_runs": [
+      {
+        "name": "wide",
+        "interval": 1,
+        "frames": 24,
+        "full": 24,
+        "exit": 0
+      },
+      {
+        "name": "wide",
+        "interval": 2,
+        "frames": 24,
+        "full": 12,
+        "exit": 0
+      },
+      {
+        "name": "maximum",
+        "interval": 1,
+        "frames": 24,
+        "full": 24,
+        "exit": 0
+      },
+      {
+        "name": "maximum",
+        "interval": 2,
+        "frames": 24,
+        "full": 12,
+        "exit": 0
+      }
+    ],
+    "motion_quality": {
+      "1": {
+        "frames": [
+          {
+            "frame": 0,
+            "psnr_db": 35.87195613174346,
+            "sha256": "04bcb6880455a33fccd804c9c81a9eea8434e6133985dc074f025c0ed872e689"
+          },
+          {
+            "frame": 1,
+            "psnr_db": 35.488413530248884,
+            "sha256": "84c180ee8a784f4d5f15c0ea4669a67431c456b146609129a635a95b405c92c1"
+          },
+          {
+            "frame": 2,
+            "psnr_db": 35.45979553457901,
+            "sha256": "034f2f5bb6970130333ad041ec263aa8f2981cacb7a8e5fdb8c04ab71c5f036c"
+          },
+          {
+            "frame": 3,
+            "psnr_db": 35.47527957271949,
+            "sha256": "a1ba92ae02bf796479fdb82f4caef5559c78af08278daf607bc3a161b18a9ca3"
+          },
+          {
+            "frame": 4,
+            "psnr_db": 35.15020069149656,
+            "sha256": "f1fae529687838e8e54305a6a82b93363742457e7508294e311f2424837b974f"
+          },
+          {
+            "frame": 5,
+            "psnr_db": 35.34833944493983,
+            "sha256": "181570b43ac5e6128bb09acb4f2adbe5873f8ec8a88a03b5fc34da4cf67f3d2f"
+          },
+          {
+            "frame": 6,
+            "psnr_db": 35.77457164939359,
+            "sha256": "ba8f2a8da2c6660062bd73ed09a05dc95d72bcc1929581006a4f8f619f245df4"
+          },
+          {
+            "frame": 7,
+            "psnr_db": 35.17842275002545,
+            "sha256": "7cfa52ad2de1b8a6b03fb042c84206550e71e35f4b08a1b690c985470c22101f"
+          },
+          {
+            "frame": 8,
+            "psnr_db": 35.38987821643751,
+            "sha256": "0fc42554dbebbc01e4f506f40f849328e86f253ee0aab5a409a479d906cb420c"
+          },
+          {
+            "frame": 9,
+            "psnr_db": 36.496157635960785,
+            "sha256": "ce59c4ad023d49b4746a47c03d2c3c0f2b7d51ca0a60d1c0e4a5d4e735fe71f5"
+          },
+          {
+            "frame": 10,
+            "psnr_db": 37.70546206698192,
+            "sha256": "fa4e363032b17fce0d12d01e56ffa43990e17e9dca8281c5f1b3b549e3b1f9e1"
+          },
+          {
+            "frame": 11,
+            "psnr_db": 37.61154214766969,
+            "sha256": "28214b4e7ec4c52c3ff5b94c12bc251da0ce224f34e58741f4ea55cc6a90a9f0"
+          },
+          {
+            "frame": 12,
+            "psnr_db": 37.84792532755524,
+            "sha256": "fbb57259c72e7246df23870a17f7dc6d9b78b08497d7e8b8f74205aa0f3966fb"
+          },
+          {
+            "frame": 13,
+            "psnr_db": 38.15224128847743,
+            "sha256": "1ae54d9a7b5102c3a69d9d6bd1b1238dfb6a0ae713202baf90407953e1ec9ecc"
+          },
+          {
+            "frame": 14,
+            "psnr_db": 37.134205976513684,
+            "sha256": "36130f2339473db278395450a614fc7bc75eb00f02a7d5a578450e16797279c7"
+          },
+          {
+            "frame": 15,
+            "psnr_db": 36.71130080342569,
+            "sha256": "bf940f9c213746d3d6f253058af32cdc631030346781827ef79b5cde9f8f3136"
+          },
+          {
+            "frame": 16,
+            "psnr_db": 36.94410502651306,
+            "sha256": "078d14aec66e93fea868b8bd835f3878cc6427441124ae34d707ebe021462446"
+          },
+          {
+            "frame": 17,
+            "psnr_db": 36.71248093460977,
+            "sha256": "f8a090ccf5491da17448f887fc3e4ab925fa533f89cdb364bdfcc2c36435aa22"
+          },
+          {
+            "frame": 18,
+            "psnr_db": 35.01292939649291,
+            "sha256": "8409488debfd3b087eef3a7e4bfd35db0a149f6155fc85a4d9b62b8c9e793e26"
+          },
+          {
+            "frame": 19,
+            "psnr_db": 36.2647955137091,
+            "sha256": "203410e913f158a1c71611a26ab03aacad5c280c2b4f8ac376d2a02c3e4522fb"
+          },
+          {
+            "frame": 20,
+            "psnr_db": 36.17291538960393,
+            "sha256": "30ff7468ba2037bb81e06b2d47e7c16935fd8a5600ab92d5121454bbd98479c5"
+          },
+          {
+            "frame": 21,
+            "psnr_db": 35.71427107893864,
+            "sha256": "068eeb5d46b65d39ca3e3de583e2dd786bc7f33bfc95d58905198b51856cdea2"
+          },
+          {
+            "frame": 22,
+            "psnr_db": 36.03330837014739,
+            "sha256": "78b7f66018c7c7f97b5edeec810e0a1f1bb63b5f8e23f0d31718653a5912efe9"
+          },
+          {
+            "frame": 23,
+            "psnr_db": 36.13452056056306,
+            "sha256": "f4251966a2ae5a4ca9850f7ce2094a0be5d09ea6c4e0208734137bdc08e578cc"
+          }
+        ],
+        "worst_psnr_db": 35.01292939649291,
+        "alpha_identical": true
+      },
+      "2": {
+        "frames": [
+          {
+            "frame": 0,
+            "psnr_db": 35.874976592192155,
+            "sha256": "3565e2c6a05cb7cffd158365481ed1ae260ae1b94a07d17c68930a86d10b200d"
+          },
+          {
+            "frame": 1,
+            "psnr_db": 35.889003422546075,
+            "sha256": "c7573803856cbef12f8cf6e8f19e15d7f9ba2807d274d8a674fe5fb1775aa56c"
+          },
+          {
+            "frame": 2,
+            "psnr_db": 36.171809886012475,
+            "sha256": "2b1d4f81dec5c03983831e037b26ed4464935b56bc8825cf07649c3d1765864d"
+          },
+          {
+            "frame": 3,
+            "psnr_db": 36.29588293128905,
+            "sha256": "18cfe672356a0e7893949bd899fbf4a945860df465986c7c5be89a994fe774cd"
+          },
+          {
+            "frame": 4,
+            "psnr_db": 36.8493567357572,
+            "sha256": "2907418f463e2aac37a09f40215fddcd06b2c759890bce7a077498b44f5aca04"
+          },
+          {
+            "frame": 5,
+            "psnr_db": 37.18342518433444,
+            "sha256": "100085b69fbd712373a5be81396ff8028b9f3548fddb457cff60efe55f2ee1c9"
+          },
+          {
+            "frame": 6,
+            "psnr_db": 36.884985464423885,
+            "sha256": "e8a02026d5839db245c471ca82f857f0c41d985ef055740cd69afde80275602b"
+          },
+          {
+            "frame": 7,
+            "psnr_db": 36.758162477386335,
+            "sha256": "906852b9ecb6756764d5b9483ae9d1afbbcd3b057fda82fd1a0f40c503bb316b"
+          },
+          {
+            "frame": 8,
+            "psnr_db": 36.36600806406396,
+            "sha256": "ffbb82dda0c70ae21d9885884350177baea7e2c643c93b4ce8569920404d2386"
+          },
+          {
+            "frame": 9,
+            "psnr_db": 36.596812682429224,
+            "sha256": "fd911e37f3dc4de075ecd234e4c6fc767eaa412506c234fab1f1c60f5891dbda"
+          },
+          {
+            "frame": 10,
+            "psnr_db": 38.02574163131275,
+            "sha256": "f4136d76ae53655bada35838b35bd513c54b8d12e9cdfbf70a82d7890138b9d5"
+          },
+          {
+            "frame": 11,
+            "psnr_db": 38.39204048609321,
+            "sha256": "b78bf7876ade58c5c6edfc8758dc0af1c57c89a846fc4d2f9a27a5f9796d99b0"
+          },
+          {
+            "frame": 12,
+            "psnr_db": 38.88475517885466,
+            "sha256": "43bedc1b72a5dd3d6deda7068b34e123c01f37de192ed5092a5daf3bd7210ee3"
+          },
+          {
+            "frame": 13,
+            "psnr_db": null,
+            "sha256": "877adcf18a816b52c9c2968a4a8615b5a1bea19aeb67bffb088c3a02b0ca5c16"
+          },
+          {
+            "frame": 14,
+            "psnr_db": 37.5865684086481,
+            "sha256": "dedec3bf024ddaff57b66ec2cda0fc2aa2502c04287d2e1fa388de262967a7a3"
+          },
+          {
+            "frame": 15,
+            "psnr_db": 37.64950074981827,
+            "sha256": "db20481ac39b6a48edb4f83c046a1d99b13992a9ec690c1d2d904bb03970726c"
+          },
+          {
+            "frame": 16,
+            "psnr_db": 37.08378231771396,
+            "sha256": "c62c0d6fcffe02dd7b0a83a301c75f38aa8bb77a1d0fdb8563ce8c6aa259255b"
+          },
+          {
+            "frame": 17,
+            "psnr_db": 36.82771772427557,
+            "sha256": "5712b6c04e47d1e19cbe7261f078b1edd9dfda00b63c1ec77e1984f8a128250e"
+          },
+          {
+            "frame": 18,
+            "psnr_db": 35.718036658991096,
+            "sha256": "c1dc7fe45d9889d9154799695b58681d7c536dd4956d01d557e21c04b6ea1ec7"
+          },
+          {
+            "frame": 19,
+            "psnr_db": 35.668570242263115,
+            "sha256": "2e182338877894cd3821caf96e0c0a6506e1df51b7c6b01ae9b5eef2bdeb6c52"
+          },
+          {
+            "frame": 20,
+            "psnr_db": 35.933793572507085,
+            "sha256": "c5ec4311fb1b0937da4d8c0015a74518b0723f1577333dc09e037ae3693d3108"
+          },
+          {
+            "frame": 21,
+            "psnr_db": 36.09425308573643,
+            "sha256": "801322e15bd7b738c3411146256e135dfcddd562f8bef3e30f5ac426eb5c97cc"
+          },
+          {
+            "frame": 22,
+            "psnr_db": 35.89861712636597,
+            "sha256": "8ad764d813f8ab1b53097e9e8d70134faba71479264390d8d3289263528b401e"
+          },
+          {
+            "frame": 23,
+            "psnr_db": 35.77632287852934,
+            "sha256": "588d9dfc81310a21511e97fc686bca0e5f059560d25310bd34122602f0552ba3"
+          }
+        ],
+        "worst_psnr_db": 35.668570242263115,
+        "alpha_identical": true
+      }
+    },
+    "spirv_modules": 79,
+    "installer_fixture_passed": true,
+    "cli_rejects_unsupported_network_without_output_deletion": true,
+    "game_fps_measured": false,
+    "game_launched": false
+  },
+  "limitations": [
+    "Maximum is an image-changing network approximation, not a lossless scheduling optimization.",
+    "The stored generic golden already failed before changes:1080p59.0dB to golden;1440p/4K CLOSE. Identical raw before/after controls and shader bytes are the actual regression evidence; no golden changed.",
+    "Motion is a24-frame procedural fixture, not a long HDR game session.",
+    "Full DLL package was not rebuilt; the delivery is a model-free shader overlay. Full-package build/installer sources also expose the maximum choice.",
+    "Initial screen was stopped after six completed rows; rejected lower-precision cases were about3x slower. No timing from the unfinished group2 process is accepted."
+  ]
+}

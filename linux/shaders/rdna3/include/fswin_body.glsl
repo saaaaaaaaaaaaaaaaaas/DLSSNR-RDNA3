@@ -692,6 +692,19 @@
 #endif
 
 #if NR_HEADS > 1
+    // Optional structured approximation: compute only a prefix of each head's
+    // hidden fragments. Physical weight strides stay NR_HGF/NR_HG, so the
+    // existing packed weights remain valid. All consumed fragments are written.
+#ifndef NR_MLP_DIVISOR
+#define NR_MLP_DIVISOR 1
+#endif
+#if NR_MLP_DIVISOR != 1 && NR_MLP_DIVISOR != 2 && NR_MLP_DIVISOR != 4 && NR_MLP_DIVISOR != 8
+#error "NR_MLP_DIVISOR: 1, 2, 4 or 8"
+#endif
+#if NR_HGF % NR_MLP_DIVISOR != 0
+#error "NR_MLP_DIVISOR must divide the physical hidden-fragment count"
+#endif
+#define NR_MLP_HGF (NR_HGF / NR_MLP_DIVISOR)
     // Expand and middle are fused **per group**, because the middle is block
     // diagonal: output group g reduces only hidden group g. Computing the whole
     // hidden first would hold H/16 operand fragments live - 64 of them, 128
@@ -734,7 +747,7 @@
 #ifndef NR_EXPAND_KLOOP
 #define NR_EXPAND_KLOOP
 #endif
-        for (int h = 0; h < NR_HGF; h += NR_EXPAND_GROUP) {
+        for (int h = 0; h < NR_MLP_HGF; h += NR_EXPAND_GROUP) {
             NR_ACCF a[NR_EXPAND_GROUP][NR_MF];
 #if NR_SWI4
             {
@@ -891,7 +904,7 @@
 #endif
         }
 #else
-        for (int h = 0; h < NR_HGF; ++h) {
+        for (int h = 0; h < NR_MLP_HGF; ++h) {
             NR_ACCF a[NR_MF];
             for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
             for (int k = 0; k < NR_CF; ++k) {
@@ -957,7 +970,7 @@
 #endif
         NR_ACCF nr_mid_acc[NR_DF][NR_MF];
         for(int n=0;n<NR_DF;++n) for(int m=0;m<NR_MF;++m) nr_mid_acc[n][m]=NR_ACCZERO;
-        for(int k=0;k<NR_HGF;++k) {
+        for(int k=0;k<NR_MLP_HGF;++k) {
             NR_OPA wf0,wf1;
             NR_WEIGHT_PAIR(wf0,wf1,pc.mid_off,uint(g*NR_DF),uint(k),uint(NR_HGF))
             for(int m=0;m<NR_MF;++m) NR_MG(m) NR_MMA(nr_mid_acc[0][m],wf0,eqg[m][k]);
@@ -986,7 +999,7 @@
 #else
             NR_ACCF a[NR_MF];
             for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
-            for (int k = 0; k < NR_HGF; ++k) {
+            for (int k = 0; k < NR_MLP_HGF; ++k) {
                 NR_OPA wf;
                 NR_LOAD_A(wf, NR_WARENA,
                           NR_TILE(pc.mid_off, uint(nf) * 16u, uint(k) * 16u,

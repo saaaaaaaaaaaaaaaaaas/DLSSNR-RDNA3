@@ -79,6 +79,13 @@ The precise Z1/generic profiles remain available for full-NR comparison.
 The [Turbo temporal artifact record](docs/RDNA3-SEAMLESS-ARTIFACT.md) lists the
 local package checksum, component provenance, defaults and remaining limits.
 
+## Silver Ultra Maximum
+
+An optional speed-first variant reduces the measured complete Wide pass by
+about 20% on Z1 Extreme, with substantial lighting/color changes. Original Wide
+remains available. See [measurements, controls and build instructions](docs/SILVER-WIDE-SPEED.md).
+Package installers accept `--silver-ultra maximum`; default selection is unchanged.
+
 ## Previous port to 0.0.8.3
 
 The Linux runtime, menus and model installation have been ported to the pinned

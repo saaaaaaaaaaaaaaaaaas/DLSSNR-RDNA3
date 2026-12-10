@@ -114,6 +114,7 @@ def main():
     ap.add_argument('--cases', type=Path, required=True, help='JSON object; first case is the equality reference')
     ap.add_argument('--graph', type=Path, help='default: build/test/nr_graph[_small]')
     ap.add_argument('--spv-dir', type=Path, default=ROOT / 'build/linux/rdna3/network')
+    ap.add_argument('--pipeline-cache-dir', type=Path, help='optional per-case Vulkan caches; compilation remains outside measured passes')
     ap.add_argument('--rounds', type=positive, default=3)
     ap.add_argument('--warmup', type=positive, default=8)
     ap.add_argument('--repeats', type=positive, default=20)
@@ -131,7 +132,9 @@ def main():
     for name, case in cases.items():
         if not re.fullmatch(r'[A-Za-z0-9_-]+', name) or not isinstance(case, dict):
             ap.error('case names must contain only letters, digits, underscores or hyphens')
-        if set(case) - {'env', 'spv_dir', 'graph'} or not isinstance(case.get('env', {}), dict):
+        if case.get('model_variant') not in (None, 'performance'):
+            ap.error(f'invalid model_variant: {name}')
+        if set(case) - {'env', 'spv_dir', 'graph', 'model_variant'} or not isinstance(case.get('env', {}), dict):
             ap.error(f'invalid case: {name}')
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
@@ -156,6 +159,10 @@ def main():
         name: {'graph_sha256': hashlib.sha256(root_path(case.get('graph', str(graph))).read_bytes()).hexdigest(),
                'shader_tree_sha256': shader_digest(root_path(case.get('spv_dir', str(args.spv_dir))))}
         for name, case in cases.items()}
+    if args.pipeline_cache_dir:
+        args.pipeline_cache_dir=args.pipeline_cache_dir.resolve()
+        args.pipeline_cache_dir.mkdir(parents=True,exist_ok=True)
+        report['pipeline_cache_dir']=str(args.pipeline_cache_dir)
     reference = None
     reference_data = None
     case_hashes = {}
@@ -172,6 +179,10 @@ def main():
                        '--spv-dir', str(root_path(case.get('spv_dir', str(args.spv_dir)))), '--host-boundary', '--reuse',
                        '--source-width', str(w), '--source-height', str(h), '--in-image', str(input_file),
                        '--warmup', str(args.warmup), '--repeats', str(args.repeats), '--per-layer', '--out-image', str(output_file)]
+                if args.pipeline_cache_dir:
+                    cmd += ['--pipeline-cache',str(args.pipeline_cache_dir/(name+'.cache'))]
+                if case.get('model_variant'):
+                    cmd += ['--model-pack-variant', case['model_variant']]
                 env = os.environ.copy()
                 for key, value in case.get('env', {}).items():
                     if value is None:

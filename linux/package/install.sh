@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DLSSNR-AMD-Vulkan installer (Linux)
 #
-#   bash install.sh <folder with the game's exe> [route] [--model <network>] [--silver-ultra stock|conservative|wide] [--renodx | --no-renodx | --wilsjo2]
+#   bash install.sh <folder with the game's exe> [route] [--model <network>] [--silver-ultra stock|conservative|wide|maximum] [--renodx | --no-renodx | --wilsjo2]
 #                   [--dll <nvngx_dlssnr.dll or .zip>] [--lumenite [<LumeniteFX zip>] | --no-lumenite]
 #
 # Unreal Engine games: the folder is <project>/Binaries/Win64 (the *-Shipping.exe), not the top folder with the launcher exe.
@@ -86,8 +86,8 @@ while [[ $# -gt 0 ]]; do
                 *) echo "--model takes CC_SMALL_FP8, CC_SMALL_FP8_EXPERIMENTAL, CC_SMALL_FP8_OPTIMIZED, CC_SILVER_AARDWOLD or CC_SILVER_AARDWOLD_OPTIMIZED" >&2
                    exit 1;; esac;;
         --renodx) renodx=1; shift;;
-        --silver-ultra) silver_ultra=${2:?--silver-ultra needs stock, conservative or wide}; shift 2
-            case "$silver_ultra" in stock|conservative|wide) ;; *) echo 'invalid --silver-ultra choice' >&2; exit 1;; esac;;
+        --silver-ultra) silver_ultra=${2:?--silver-ultra needs stock, conservative, wide or maximum}; shift 2
+            case "$silver_ultra" in stock|conservative|wide|maximum) ;; *) echo 'invalid --silver-ultra choice' >&2; exit 1;; esac;;
         --lumenite) lumenite=1
             if [[ $# -gt 1 && "$2" == *.zip ]]; then lumenite_zip=$2; shift; fi
             shift;;
@@ -154,8 +154,9 @@ if [[ -d "$here/int4/silver-ultra-variants" && "$route" != remove && "$route" !=
         echo '  1) No change (default)'
         echo '  2) Conservative: around 2.5% faster, 0.15 dB lower PSNR than stock Ultra'
         echo '  3) Wide: around 3.9% faster, 0.60 dB lower PSNR than stock Ultra'
-        read -r -p '1-3 [1]: ' pick || pick=
-        case "${pick:-1}" in 1) ;; 2) silver_ultra=conservative;; 3) silver_ultra=wide;; *) echo 'invalid choice' >&2; exit 1;; esac
+        echo '  4) Maximum: faster, more changes to lighting and detail'
+        read -r -p '1-4 [1]: ' pick || pick=
+        case "${pick:-1}" in 1) ;; 2) silver_ultra=conservative;; 3) silver_ultra=wide;; 4) silver_ultra=maximum;; *) echo 'invalid choice' >&2; exit 1;; esac
     fi
 fi
 silver_ultra=${silver_ultra:-stock}

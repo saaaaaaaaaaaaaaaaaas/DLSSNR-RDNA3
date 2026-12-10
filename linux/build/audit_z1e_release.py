@@ -23,6 +23,7 @@ NETWORKS = (
     'int4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra/shaders',
     'int4/silver-ultra-variants/conservative',
     'int4/silver-ultra-variants/wide',
+    'int4/silver-ultra-variants/maximum',
 )
 CONSUMERS = ('reshade/dlssnr_amd.addon64', 'int4/reshade/dlssnr_amd.addon64',
              'optiscaler/asi/dlssnr-amd.asi')

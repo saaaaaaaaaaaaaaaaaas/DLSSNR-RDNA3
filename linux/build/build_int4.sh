@@ -36,6 +36,7 @@ done
 if [[ "$NR_GPU_ARCH" == rdna3 && "${NR_SHADER_PROFILE:-}" == z1-extreme-turbo ]]; then
     python3 linux/build/build_network.py rdna3 --network CC_SILVER_AARDWOLD_OPTIMIZED-ultra --ultra-f16-widths 64 128 --out "$out/silver-conservative" > /dev/null
     python3 linux/build/build_network.py rdna3 --network CC_SILVER_AARDWOLD_OPTIMIZED-ultra --ultra-f16-widths 64 128 256 --out "$out/silver-wide" > /dev/null
+    python3 linux/build/build_network.py rdna3 --network CC_SILVER_AARDWOLD_OPTIMIZED-ultra --ultra-f16-widths 64 128 256 --ultra-mlp-divisor 8 --out "$out/silver-maximum" > /dev/null
 fi
 
 python3 linux/build/generate_device_chain.py toolchain/Vulkan-Headers "$out/gen/nr_device_chain_sizes.hpp" > /dev/null
