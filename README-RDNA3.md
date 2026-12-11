@@ -22,6 +22,10 @@ the working extent changes so old histories cannot be sampled with a new map.
 The unsuccessful Small-to-Silver weight-transplant experiment is excluded.
 
 Local follow-up: [Ditto Relight 0.5.4 and guided low-resolution reconstruction](docs/DITTO-RELIGHT.md).
+
+## Credits and permissions
+
+- **DittoSR:** [Vancete/DittoSR](https://github.com/Vancete/DittoSR) — use permitted by its author.
 This implementation is newer than the published Z1 Extreme release above.
 
 This branch runs the same neural rendering network as the main project on AMD Radeon RX 7000 cards
