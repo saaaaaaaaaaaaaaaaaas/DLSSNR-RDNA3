@@ -439,8 +439,11 @@ Only the files in the installation record are deleted (dlssnr-amd.ini and the lo
 of the game folder that the installation replaced (for example another mod's dxgi.dll) is put back
 from dlssnr-amd-backup/.
 
-Silver Ultra shader options (RDNA3 Turbo): install.sh offers No change, Conservative
-(about 2.5% faster, 0.15 dB lower PSNR) and Wide (about 3.9% faster,
-0.60 dB lower PSNR). Figures describe a measured network pass on the Z1
-Extreme, not game FPS. These options alter the image and only affect Silver Ultra.
-For unattended installs use --silver-ultra stock, conservative or wide.
+Silver Ultra shader options (RDNA3 Turbo): No change, Conservative, Wide and
+Budget. Wide now uses exact streamed MLP scheduling and keeps
+the original Wide image. Wide budget additionally reduces only the C64 decoder
+MLP; see SILVER-WIDE-BOUNDED.md for measured speed and NVIDIA-reference PSNR.
+These are neural-pass measurements, not game FPS. Original Wide already differs
+from stock Ultra. Maximum has larger image changes and exceeds the 3 dB budget.
+For unattended installs use --silver-ultra stock, conservative, wide, wide-budget
+or the older experimental maximum. Only Silver Ultra is affected; models and weights stay unchanged.

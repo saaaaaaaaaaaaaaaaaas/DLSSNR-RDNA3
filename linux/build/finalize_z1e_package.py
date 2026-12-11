@@ -26,7 +26,9 @@ def main():
     # leave a stale residual ABI in a variant folder.
     for directory in NETWORKS[1:]:
         shutil.copytree(source, package / directory / 'runtime', dirs_exist_ok=True)
-    for name in ('RESIDUAL-STABILITY.md', 'RESIDUAL-STABILITY-VALIDATION.json'):
+    for name in ('RESIDUAL-STABILITY.md', 'RESIDUAL-STABILITY-VALIDATION.json',
+                 'SILVER-WIDE-BOUNDED.md', 'SILVER-WIDE-BOUNDED.json',
+                 'TEMPORAL-PAIR-FLOW.md', 'TEMPORAL-PAIR-FLOW-VALIDATION.json'):
         shutil.copy2(ROOT / 'docs' / name, package / name)
     print('Finalized Turbo package: matching adapter folders and stability documentation')
 

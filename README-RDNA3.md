@@ -79,6 +79,14 @@ The precise Z1/generic profiles remain available for full-NR comparison.
 The [Turbo temporal artifact record](docs/RDNA3-SEAMLESS-ARTIFACT.md) lists the
 local package checksum, component provenance, defaults and remaining limits.
 
+## Silver Ultra Wide optimization
+
+Wide uses streamed MLP scheduling with byte-identical output to the original
+Wide. `--silver-ultra wide-budget` additionally reduces only the persistent
+C64 decoder MLP. The measured quality budget is a loss of at most 3 dB to the
+same NVIDIA reference, not PSNR between two variants. See
+[timings, quality and local shader updates](docs/SILVER-WIDE-BOUNDED.md).
+
 ## Silver Ultra Maximum
 
 An optional speed-first variant reduces the measured complete Wide pass by

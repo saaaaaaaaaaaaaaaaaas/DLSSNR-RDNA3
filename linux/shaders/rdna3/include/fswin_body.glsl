@@ -705,6 +705,12 @@
 #error "NR_MLP_DIVISOR must divide the physical hidden-fragment count"
 #endif
 #define NR_MLP_HGF (NR_HGF / NR_MLP_DIVISOR)
+#ifndef NR_MLP_STREAM
+#define NR_MLP_STREAM 0
+#endif
+#if NR_MLP_STREAM && (!NR_HWAVES || NR_ACC_F16 != 0 || NR_PACKED_DENSE || NR_ACTIVATION_LUT)
+#error "streaming MLP needs the FP32, plain-weight, head-split path without activation LUT"
+#endif
     // Expand and middle are fused **per group**, because the middle is block
     // diagonal: output group g reduces only hidden group g. Computing the whole
     // hidden first would hold H/16 operand fragments live - 64 of them, 128
@@ -717,7 +723,9 @@
     NR_FRAG_B mq[NR_MF][NR_CF];
     for (int g = 0; g < NR_HEADS; ++g) {
 #endif
+#if !NR_MLP_STREAM
         NR_FRAG_B eqg[NR_MF][NR_HGF];
+#endif
 #if NR_HWAVES
 #ifndef NR_EXPAND_GROUP
 #define NR_EXPAND_GROUP 2
@@ -727,6 +735,21 @@
 #endif
 #if (NR_HGF % NR_EXPAND_GROUP) != 0
 #error "NR_EXPAND_GROUP must divide the hidden-fragment count per head"
+#endif
+#if NR_MLP_STREAM
+        // Streaming consumes every fragment it expands; approximation widths
+        // must tile this group rather than silently include an omitted fragment.
+#if NR_MLP_HGF % NR_EXPAND_GROUP != 0
+#error "streaming hidden width must tile the expansion group"
+#endif
+        // Consume a small live hidden group immediately. Each output keeps its
+        // original k=0..HGF-1 reduction; operand conversions are unchanged.
+        NR_FRAG_B eqg[NR_MF][NR_EXPAND_GROUP];
+        NR_ACCF mid_stream[NR_DF][NR_MF];
+        for(int n=0;n<NR_DF;++n) for(int m=0;m<NR_MF;++m) mid_stream[n][m]=NR_ACCZERO;
+#define NR_EQ_IDX(h,p) (p)
+#else
+#define NR_EQ_IDX(h,p) (h+p)
 #endif
         // Four rows reuse each LDS fragment twice as much as the paired
         // form described below. Both remain at 192 VGPRs / 8 subgroups per
@@ -865,27 +888,27 @@
 #if NR_ACTIVATION_LUT
                 for(int c=0;c<8;c+=2) {
                     const fe4m3vec2 qp=nr_act_lookup(NR_N2_EQ(a[p][m][c],a[p][m][c+1]));
-                    NR_OPPUT(eqg[m][h+p], c, qp)
+                    NR_OPPUT(eqg[m][NR_EQ_IDX(h,p)], c, qp)
                 }
 #elif NR_ACT_F32
                 for (int c = 0; c < 8; c += 2) {
                     const fe4m3vec2 qp = nr_quant_pair32(vec2(
                         NR_ACTP(a[p][m][c], c), NR_ACTP_B(a[p][m][c + 1], c + 1)));
-                    NR_OPPUT(eqg[m][h + p], c, qp)
+                    NR_OPPUT(eqg[m][NR_EQ_IDX(h,p)], c, qp)
                 }
 #elif NR_ACT_PACKED
 #if NR_QBATCH_ON
-                NR_QBLOCK8(eqg[m][h + p], a[p][m])
+                NR_QBLOCK8(eqg[m][NR_EQ_IDX(h,p)], a[p][m])
 #else
                 for (int c = 0; c < 8; c += 2) {
                     const f16vec2 v = nr_act2(NR_N2_EQ(a[p][m][c],
                                                        a[p][m][c + 1]));
 #if NR_QUANT_PAIRED
                     fe4m3vec2 qp = nr_quant_pair(v);
-                    NR_OPPUT(eqg[m][h + p], c, qp)
+                    NR_OPPUT(eqg[m][NR_EQ_IDX(h,p)], c, qp)
 #else
-                    eqg[m][h + p][c]     = nr_quant_e4m3(v.x);
-                    eqg[m][h + p][c + 1] = nr_quant_e4m3(v.y);
+                    eqg[m][NR_EQ_IDX(h,p)][c]     = nr_quant_e4m3(v.x);
+                    eqg[m][NR_EQ_IDX(h,p)][c + 1] = nr_quant_e4m3(v.y);
 #endif
                 }
 #endif
@@ -895,14 +918,23 @@
                     fe4m3vec2 qp = nr_quant_pair(f16vec2(
                         NR_F16(nr_act(a[p][m][c])),
                         NR_F16(nr_act(a[p][m][c + 1]))));
-                    NR_OPPUT(eqg[m][h + p], c, qp)
+                    NR_OPPUT(eqg[m][NR_EQ_IDX(h,p)], c, qp)
                 }
 #else
                 for (int c = 0; c < 8; ++c)
-                    eqg[m][h + p][c] = nr_quant_e4m3(NR_F16(nr_act(a[p][m][c])));
+                    eqg[m][NR_EQ_IDX(h,p)][c] = nr_quant_e4m3(NR_F16(nr_act(a[p][m][c])));
 #endif
+#endif
+#if NR_MLP_STREAM
+            for(int p=0;p<NR_EXPAND_GROUP;++p) for(int n=0;n<NR_DF;++n) {
+                NR_OPA wf;
+                NR_LOAD_A(wf, NR_WARENA,
+                          NR_TILE(pc.mid_off,uint(g*NR_DF+n)*16u,uint(h+p)*16u,uint(NR_HG)),16u);
+                for(int m=0;m<NR_MF;++m) NR_MG(m) NR_MMA(mid_stream[n][m],wf,eqg[m][p]);
+            }
 #endif
         }
+#undef NR_EQ_IDX
 #else
         for (int h = 0; h < NR_MLP_HGF; ++h) {
             NR_ACCF a[NR_MF];
@@ -998,6 +1030,9 @@
             for(int m=0;m<NR_MF;++m) a[m]=nr_mid_acc[n][m];
 #else
             NR_ACCF a[NR_MF];
+#if NR_MLP_STREAM
+            for(int m=0;m<NR_MF;++m) a[m]=mid_stream[n][m];
+#else
             for (int m = 0; m < NR_MF; ++m) a[m] = NR_ACCZERO;
             for (int k = 0; k < NR_MLP_HGF; ++k) {
                 NR_OPA wf;
@@ -1008,6 +1043,7 @@
                 if (NR_ACC_F16 > 0 && (k + 1) % NR_ACC_F16 == 0)
                     for (int m = 0; m < NR_MF; ++m) NR_RND(a[m])
             }
+#endif
 #endif
             for (int m = 0; m < NR_MF; ++m) NR_MG(m)
 #if NR_QBATCH_ON

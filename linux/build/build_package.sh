@@ -412,6 +412,7 @@ if [[ "$arch" == x86_64 || "$arch" == i686 ]]; then
         mkdir -p "$i4/silver-ultra-variants"
         cp -r -- "$out/int4/parts/silver-conservative" "$i4/silver-ultra-variants/conservative"
         cp -r -- "$out/int4/parts/silver-wide" "$i4/silver-ultra-variants/wide"
+        cp -r -- "$out/int4/parts/silver-wide-budget" "$i4/silver-ultra-variants/wide-budget"
         cp -r -- "$out/int4/parts/silver-maximum" "$i4/silver-ultra-variants/maximum"
     fi
     # CC_SMALL_FP8_OPTIMIZED's int4 layers (Ultra Performance): dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra and the SHA-256
@@ -449,6 +450,7 @@ if [[ "$gpu" == rdna3 ]]; then
         z1-extreme-turbo)
             cp -- docs/RDNA3-SEAMLESS.md docs/RDNA3-SEAMLESS-VALIDATION.json linux/package/Turbo-Temporal.txt "$pkg/"
             cp -- docs/RENODX-NETWORK-RANGE.md "$pkg/"
+            cp -- docs/SILVER-WIDE-BOUNDED.md docs/SILVER-WIDE-BOUNDED.json "$pkg/"
             python3 linux/build/finalize_z1e_package.py "$pkg"
             ;;
     esac
