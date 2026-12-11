@@ -1,35 +1,35 @@
-# DLSSNR-AMD on RDNA3 — Linux / Proton
+# DLSSNR-AMD — RDNA3 (Linux / Proton)
 
-This repository maintains the **AMD RDNA3 Linux/Proton implementation**.
+A community-maintained Linux/Proton port of DLSSNR-AMD for AMD RDNA3
+(Radeon RX 7000 / gfx11).
 
-Native Windows-driver sources and the standalone Windows distribution inherited
-from the upstream fork have been removed. This project is maintained for
-Linux/Proton; it does not provide a native Windows build.
+## Project lineage
 
-**Important:** the Linux/Proton build still cross-compiles Windows PE binaries
-(`.dll`, `.asi`, `.addon64`) because Proton runs Windows game binaries.
-Those files are part of the Linux/Proton runtime and must remain.
+- **Original upstream:** [mochizuki0323/DLSSNR-AMD](https://gitlab.com/mochizuki0323/DLSSNR-AMD)
+- **RDNA3 port this project is based on:** [mauri870/DLSSNR-RDNA3](https://github.com/mauri870/DLSSNR-RDNA3)
 
-## Start here
+This repository continues development of the RDNA3 Linux/Proton port.
 
-- [RDNA3 project guide](README-RDNA3.md) — supported hardware, model setup,
-  build, installation, checks and game results.
-- [Z1 Extreme release instructions](docs/RDNA3-Z1E-RELEASE.md)
-- [RDNA3 0.0.9 port report](docs/RDNA3-PORT-0.0.9.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Third-party components and licences](THIRD_PARTY.md)
+## Scope
+
+- **Target:** Linux / Proton on AMD RDNA3.
+- Native Windows-driver sources and the standalone Windows distribution have
+  been removed; this repository does not provide a native Windows build.
+- Windows PE files (`.dll`, `.asi`, `.addon64`) required by Proton remain
+  part of the Linux/Proton runtime.
+- NVIDIA model weights are not included. The installer extracts them from a
+  copy of `nvngx_dlssnr.dll` supplied by the user.
+- Do not use in online games with anti-cheat.
 
 ## Build
 
-See [README-RDNA3.md](README-RDNA3.md) for prerequisites and the complete
-build and installation procedure. The current Z1 Extreme Turbo release entry
-point is:
+For the Z1 Extreme Turbo package:
 
 ```sh
 bash fetch_deps.sh
 bash linux/build/build_z1e_release.sh
 ```
 
-The model is not included. The installer extracts it from a copy of
-`nvngx_dlssnr.dll` supplied by the user. Do not use this project in online
-games with anti-cheat.
+See the [RDNA3 guide](README-RDNA3.md) for supported configurations, model
+setup, installation, validation and game results, and the
+[release instructions](docs/RDNA3-Z1E-RELEASE.md) for the Z1 Extreme build.
