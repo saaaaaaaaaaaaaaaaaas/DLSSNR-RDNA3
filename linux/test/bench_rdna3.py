@@ -189,6 +189,10 @@ def main():
                         env.pop(key, None)
                     else:
                         env[key] = str(value)
+                # The native INT4 binary writer does not create its directory.
+                # Missing parents silently recompile every captured pipeline.
+                if env.get('NR_I4_CACHE'):
+                    root_path(env['NR_I4_CACHE']).mkdir(parents=True, exist_ok=True)
                 row = {'round': round_index, 'case': name, 'command': cmd, 'sensors_before': sensors()}
                 # Stream directly to disk so failed/timed-out runs retain their diagnostics.
                 with prefix.with_suffix('.log').open('w') as log:

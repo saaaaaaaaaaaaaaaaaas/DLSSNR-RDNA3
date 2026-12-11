@@ -92,13 +92,19 @@ def main():
             run('remove');check_originals()
             print('Installer: legacy and optimized small models, RDNA3 without small Ultra PASS')
             if args.silver_variants:
-                for name in ('conservative','wide','maximum'):
+                variants=['conservative','wide','maximum']
+                if (args.silver_variants/'wide-budget').is_dir():variants.append('wide-budget')
+                for name in variants:
                     shutil.copytree(args.silver_variants/name,pkg/'int4/silver-ultra-variants'/name)
                 write(pkg/'int4/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders/g_fswin64.spv',b'stock shader')
-                for name in ('conservative','wide','maximum'):
+                for name in variants:
                     run('optiscaler','--model','CC_SMALL_FP8','--renodx','--no-lumenite','--silver-ultra',name)
                     expected=(pkg/'int4/silver-ultra-variants'/name/'g_fswin64.spv').read_bytes()
                     assert (game/'dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders/g_fswin64.spv').read_bytes()==expected
+                    for leaf in ('g_fswinpup64.spv','wide-speed.json'):
+                        expected=pkg/'int4/silver-ultra-variants'/name/leaf
+                        if expected.is_file():
+                            assert (game/'dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders'/leaf).read_bytes()==expected.read_bytes()
                     run('remove');check_originals()
                 run('optiscaler','--model','CC_SMALL_FP8','--renodx','--no-lumenite','--silver-ultra','stock')
                 assert (game/'dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-ultra/shaders/g_fswin64.spv').read_bytes()==b'stock shader'
