@@ -76,6 +76,15 @@ It changes the picture and keeps the original weights and saturation. Fast has
 been removed. Turbo's causal temporal reconstruction replaces the old RDNA3
 [Reuse] mode; see [configuration and Motion validation](docs/RDNA3-SEAMLESS.md).
 The precise Z1/generic profiles remain available for full-NR comparison.
+
+**NR Control > Network > Seamless temporal NR:**
+- **Previous histories:** 2 by default; set to 1 for the original path.
+- **Optical Flow Lite:** off by default; enable for fine-detail motion correction.
+- **Optical flow resolution:** 25%, 50% (default), or 100% of NR input width/height.
+
+The temporal path reprojects prior enhancement with motion vectors, validates
+history against depth and chroma, and handles disocclusion without triggering
+extra NR evaluations. See [configuration and Motion validation](docs/RDNA3-SEAMLESS.md).
 The [Turbo temporal artifact record](docs/RDNA3-SEAMLESS-ARTIFACT.md) lists the
 local package checksum, component provenance, defaults and remaining limits.
 
@@ -86,6 +95,17 @@ Wide. `--silver-ultra wide-budget` additionally reduces only the persistent
 C64 decoder MLP. The measured quality budget is a loss of at most 3 dB to the
 same NVIDIA reference, not PSNR between two variants. See
 [timings, quality and local shader updates](docs/SILVER-WIDE-BOUNDED.md).
+
+### New Silver Ultra Performance shaders
+
+Z1 Extreme measurements supplied for the two new variants:
+
+| Variant | Faster than Stock | PSNR delta |
+| --- | ---: | ---: |
+| **New Wide** | 11.7% | −0.60 dB |
+| **Budget** | 13.4% | −2.23 dB |
+
+These are shader/NR-path measurements on Z1 Extreme, not game-FPS gains.
 
 ## Silver Ultra Maximum
 
