@@ -7,6 +7,10 @@ Community-maintained Linux/Proton port for AMD RDNA3 (Radeon RX 7000 / gfx11).
 - **Original upstream:** [mochizuki0323/DLSSNR-AMD](https://gitlab.com/mochizuki0323/DLSSNR-AMD)
 - **RDNA3 base port:** [mauri870/DLSSNR-RDNA3](https://github.com/mauri870/DLSSNR-RDNA3)
 
+## Credits and permissions
+
+- **DittoSR:** [Vancete/DittoSR](https://github.com/Vancete/DittoSR) — use permitted by its author.
+
 ## What this port adds
 
 - **Seamless Temporal NR:** causal motion-vector reprojection, depth/chroma-validated
