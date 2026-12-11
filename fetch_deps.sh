@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# Download the third-party pieces the build uses into toolchain/ and artifacts/ref/ (neither is in git), each pinned to
-# the exact version the packages were built and tested with - except the Windows packages' DXVK, taken from the latest
-# GE-Proton release (NR_GE_PROTON=<tag> pins one).
+# Download the pinned third-party pieces used by the Linux/Proton build into
+# toolchain/ and artifacts/ref/ (neither is committed to git).
 #
-#   bash fetch_deps.sh             what the Linux package needs
-#   bash fetch_deps.sh --windows   plus what the Windows package needs (that DXVK and its licence)
+#   bash fetch_deps.sh
 #
 # Already present entries are kept. Needs git, curl, tar and python3.
 #
@@ -12,10 +10,10 @@
 # (linux/package/model-tools/extract_model.sh).
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
-windows=0
-for a in "$@"; do
-    case "$a" in --windows) windows=1;; *) echo "usage: fetch_deps.sh [--windows]" >&2; exit 2;; esac
-done
+if (($#)); then
+    echo "usage: fetch_deps.sh" >&2
+    exit 2
+fi
 mkdir -p toolchain artifacts/ref/downloads
 
 # A git tree at one commit, without the history.
@@ -128,7 +126,7 @@ da430e0a9c6eecefa0d1b27d05e16c426fb5d04e808b194d914eaac4b31bc0f8  $rs/ReShade32.
 EOF
 get "$rs/ReShade-LICENSE.md" https://raw.githubusercontent.com/crosire/reshade/v6.8.0/LICENSE.md \
     237ded5b8344f820113efab1e65e91e1f159d9202c5b4856606a0590d3ffdab0
-# OptiScaler (GPL-3.0), the OptiScaler route's host on Linux and Windows, shipped as released: the official nightly
+# OptiScaler (GPL-3.0), the Linux/Proton route's host, shipped as released: the official nightly
 # the packages were tested with (OptiScaler v10.0.0-pre1, nightly-20261127), and its licence from its source tree at
 # that nightly.
 get artifacts/ref/downloads/OptiScaler_v10.0.0-pre1_20261127_a1e0e193.7z \
@@ -155,68 +153,4 @@ sha256sum -c --quiet - <<EOF
 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a  toolchain/fonts/inter-4.1/LICENSE.txt
 EOF
 
-# ---- Windows package only ---------------------------------------------------------------------
-if [[ $windows == 1 ]]; then
-    # DXVK as the latest GE-Proton release ships it (PE build, it runs on Windows): the DX9 route's d3d9.dll and
-    # dxgi.dll, 64-bit and 32-bit, with GE-Proton's dxvk version file, into artifacts/ref/dxvk-ge (ge-proton: the
-    # release they came from). NR_GE_PROTON=<tag> (for example GE-Proton11-14) takes that release instead. The release
-    # tarball is checked against the .sha512sum GE-Proton publishes beside it (and deleted after, unless it was there
-    # already); an unpacked toolchain/<tag>-x86_64 is used as it is.
-    # The latest release's tag from the page GitHub redirects releases/latest to (no API call: the API allows 60
-    # anonymous calls an hour per address, which shared CI runners use up); the API itself (GH_TOKEN, when set, signs
-    # it) only when that page did not name a release.
-    ge=${NR_GE_PROTON:-}
-    if [[ -z "$ge" ]]; then
-        ge=$(curl -fsSLI --retry 3 -o /dev/null -w '%{url_effective}' \
-             https://github.com/GloriousEggroll/proton-ge-custom/releases/latest |
-             sed -n 's|.*/releases/tag/\(GE-Proton[0-9][0-9]*-[0-9][0-9]*\)$|\1|p') || true
-    fi
-    if [[ -z "$ge" ]]; then
-        ge=$(curl -fsSL --retry 3 ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} \
-             https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest |
-             python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])') ||
-            { echo "cannot tell the latest GE-Proton release (set NR_GE_PROTON=<tag>)" >&2; exit 1; }
-    fi
-    [[ "$ge" =~ ^GE-Proton[0-9]+-[0-9]+$ ]] || { echo "not a GE-Proton release: $ge" >&2; exit 1; }
-    dx=artifacts/ref/dxvk-ge
-    from=lib/wine/dxvk
-    files=(x86_64-windows/d3d9.dll x86_64-windows/dxgi.dll i386-windows/d3d9.dll i386-windows/dxgi.dll version)
-    have=1
-    [[ "$(cat "$dx/ge-proton" 2>/dev/null)" == "$ge" ]] || have=0
-    for f in "${files[@]}"; do [[ -f "$dx/$f" ]] || have=0; done
-    if [[ $have == 1 ]]; then
-        echo "have $dx ($ge)"
-    else
-        echo "fetch $dx ($ge)"
-        rm -rf -- "$dx"; mkdir -p -- "$dx/x86_64-windows" "$dx/i386-windows"
-        if [[ -d "toolchain/$ge-x86_64/files/$from" ]]; then
-            for f in "${files[@]}"; do cp -- "toolchain/$ge-x86_64/files/$from/$f" "$dx/$f"; done
-        else
-            url=https://github.com/GloriousEggroll/proton-ge-custom/releases/download/$ge
-            tgz=artifacts/ref/downloads/$ge-x86_64.tar.gz keep=1
-            if [[ ! -f "$tgz" ]]; then
-                keep=0
-                curl -fsSL --retry 3 -o "$tgz.part" "$url/$ge-x86_64.tar.gz"
-                mv -- "$tgz.part" "$tgz"
-            fi
-            sum=$(curl -fsSL --retry 3 "$url/$ge-x86_64.sha512sum" | awk '{print $1}')
-            [[ "$sum" =~ ^[0-9a-f]{128}$ ]] || { echo "no checksum published for $ge" >&2; exit 1; }
-            echo "$sum  $tgz" | sha512sum -c --quiet - || { echo "checksum mismatch: $tgz" >&2; exit 1; }
-            tar -C "$dx" --strip-components=5 -xzf "$tgz" "${files[@]/#/$ge-x86_64/files/$from/}"
-            [[ $keep == 1 ]] || rm -f -- "$tgz"
-        fi
-        echo "$ge" > "$dx/ge-proton"
-    fi
-    # DXVK's licence, from the commit its version file names
-    commit=$(awk '{print $1; exit}' "$dx/version")
-    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "no DXVK commit in $dx/version" >&2; exit 1; }
-    mkdir -p artifacts/ref/dxvk
-    if [[ "$(cat artifacts/ref/dxvk/commit 2>/dev/null)" != "$commit" ]]; then
-        curl -fsSL --retry 3 -o artifacts/ref/dxvk/LICENSE.part "https://raw.githubusercontent.com/doitsujin/dxvk/$commit/LICENSE"
-        grep -q "This software is provided 'as-is'" artifacts/ref/dxvk/LICENSE.part ||
-            { echo "DXVK $commit: not the zlib licence" >&2; exit 1; }
-        mv -- artifacts/ref/dxvk/LICENSE.part artifacts/ref/dxvk/LICENSE
-        echo "$commit" > artifacts/ref/dxvk/commit
-    fi
-fi
 echo "dependencies ready"

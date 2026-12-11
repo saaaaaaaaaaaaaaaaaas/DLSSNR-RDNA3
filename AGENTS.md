@@ -4,10 +4,11 @@ Notes for contributors and coding assistants. README.md covers what the project 
 
 ## Layout rules
 
-- `linux/` is the reference implementation. `windows/` is a separate copy for the AMD Windows driver
-  (its shader compiler, LLPC) and is changed on its own. The two trees share no files on purpose.
-- A workaround for the Windows driver goes into `windows/` only. A change goes into `linux/` only if
-  it helps Linux. When a fix applies to both, make it in both, deliberately.
+- `linux/` is the maintained implementation for Linux/Proton on AMD RDNA3.
+- The native Windows-driver implementation inherited from the upstream fork has been removed. Do not
+  reintroduce a native Windows build or release path.
+- The Linux/Proton build still cross-compiles PE DLLs and add-ons required by Proton; these are not a
+  native Windows distribution.
 - Build scripts `cd` to the repository root themselves; run them from anywhere. Everything under
   `toolchain/`, `artifacts/` and `build/` is downloaded or generated and never committed.
 
@@ -28,15 +29,6 @@ Notes for contributors and coding assistants. README.md covers what the project 
   intentionally change the network. They require their own references, never the baseline golden.
 - **RenoDX's shaders stay RenoDX's.** `linux/shaders/renodx/` is RenoDX's code under its MIT licence; changes
   there are speed changes that leave every output bit as it was, each listed in the README in that folder.
-- **Windows ACO Mode has a record for every network SPIR-V.** The unchanged Windows runtime builds its
-  matching pre-port Linux shaders with `windows/build/build_linux_aco.py`. Keep current Linux shaders
-  (`linux/build/build_network.py rdna4`, optimized INT4 with `--int4`) covered too. ACO machine code is in
-  `windows/data/aco/records` and `windows/data/aco/int4/records`, found by the SPIR-V's hash. A new or changed
-  Linux network shader needs new records in both (a missing one turns ACO Mode off for the run), and a new
-  pipeline whose name has no native Windows shader needs a template alias in `shell-aliases.txt`.
-  Windows int4 mixed runs with ACO Mode only.
-- **No D3D device or swap chain inside the game's process** on Windows (NR Control): OptiScaler's hooks
-  take them for the game's. `nr_present_probe.exe` finds DXGI's methods in a process of its own.
 - **Weight packing.** A new kernel that reads weights must be added to the host's weight packing
   (`nr_graph.cpp`); otherwise it runs on unpacked data and its results are meaningless.
 - **Reproducible shaders.** `fetch_deps.sh` pins glslang 16.5.0; with it `build_network.py` produces the
@@ -74,8 +66,6 @@ Measured facts worth knowing before changing kernels:
   (`RADV_DEBUG=shaders`) before and after.
 - Wave arbitration is oldest-first: in persistent kernels, the second workgroup on a CU runs much slower
   than the first.
-- Keep every LDS `coopMatLoad` stride and offset 16-byte aligned: the Windows compiler reads fragments
-  with 8-byte-aligned paired loads and otherwise reads unwritten padding.
 - Measure frame time over many frames and several runs at the same clocks (the log's per-frame GPU
   time); a single fastest run is not a result.
 
@@ -83,12 +73,9 @@ Measured facts worth knowing before changing kernels:
 
 - The version comes from git tags only (`*/build/version.sh`): tag `v0.0.1` builds as `0.0.1`, later
   commits as `0.0.1-3-g1a2b3c4`. Package names and the DLLs' log lines carry it.
-- Releasing: `git tag v0.0.2 && git push origin v0.0.2`. CI (.github/workflows/packages.yml) builds
-  the Linux packages and the Windows package and publishes a GitHub release. For a Linux-only release,
-  set the repository variable `WINDOWS_PACKAGE` to `off` first (`gh variable set WINDOWS_PACKAGE --body off`).
-  A tag with `-win-` in it (`v0.0.4-win-preview`) is a Windows-only release: CI builds no Linux packages and
-  does not mark the release latest.
-  A tag with `-linux-` in it (`v0.0.6-linux-preview`) is a Linux-only release: CI builds no Windows package.
+- The current CI workflow `.github/workflows/rdna3-z1-extreme.yml` builds the model-free
+  RDNA3 Z1 Extreme Turbo package on pushes to `main` and manual dispatch. It uploads build
+  artifacts; it does not publish a GitHub Release.
 
 ## Style
 
@@ -101,15 +88,13 @@ Measured facts worth knowing before changing kernels:
 
 - Canonical instructions are `AGENTS.md`; `CLAUDE.md` is a relative symlink to it. Preserve this arrangement
   when merging upstream changes, including any changes upstream makes to its own `CLAUDE.md`.
-- Owner's writable fork: `https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3`, default branch `rdna3`.
-- Main checkout in the current workspace: `/home/bozo/Projects/DLSSNR-RDNA3-0.0.8.3`.
-  The 0.0.9 port worktree is `/home/bozo/Projects/DLSSNR-RDNA3-0.0.9`.
+- Owner's writable fork: `https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3`; intended default branch: `main`.
 - `origin` is the owner's writable fork. Original upstream is
   `https://gitlab.com/mochizuki0323/DLSSNR-AMD.git`; the original RDNA3 port is
   `https://github.com/mauri870/DLSSNR-RDNA3.git`. Push only to `origin`.
-  Older Fusion checkout/remote details in existing delivery reports are historical.
-- This project's primary target is Linux / Proton on AMD RDNA3. Keep the upstream Linux and Windows
-  separation and preserve RDNA4 behavior. Windows changes need an explicit reason.
+  Older checkout and worktree paths in delivery reports are historical.
+- This project's primary target is Linux/Proton on AMD RDNA3. Preserve the Linux/Proton implementation;
+  do not restore the removed native Windows runtime or package.
 - Do not change neighboring projects, system services, drivers, network settings or global agent configuration.
   Use project-local toolchains and dependencies. System changes belong to System Lab tasks.
 - Work in a separate Git worktree outside the main checkout, with a dedicated branch. Check and preserve

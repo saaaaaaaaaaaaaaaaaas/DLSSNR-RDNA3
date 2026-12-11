@@ -25,7 +25,7 @@ Local follow-up: [Ditto Relight 0.5.4 and guided low-resolution reconstruction](
 This implementation is newer than the published Z1 Extreme release above.
 
 This branch runs the same neural rendering network as the main project on AMD Radeon RX 7000 cards
-(RDNA3, gfx11), which have no FP8 matrix instructions. Linux and Proton only; `windows/` is not ported.
+(RDNA3, gfx11), which have no FP8 matrix instructions. Linux/Proton only; native Windows-driver support is intentionally excluded.
 Everything in the [main README](README.md) that is not about the card still applies, including the
 warnings: this is an early project, do not use it in online games with anti-cheat, and it comes
 without warranty.
@@ -417,7 +417,7 @@ ReShade add-on, the OptiScaler DLLs and the model tools, and writes
 - `NR_ARCH=i686` builds the 32-bit package for 32-bit games. It has no OptiScaler route and has not been
   built or run on RDNA3.
 - Only the network shaders: `python3 linux/build/build_network.py rdna3 --out build/linux/rdna3/network`.
-- `windows/` is not part of this port.
+- Native Windows-driver sources are intentionally excluded from this port.
 
 ## Installing
 
