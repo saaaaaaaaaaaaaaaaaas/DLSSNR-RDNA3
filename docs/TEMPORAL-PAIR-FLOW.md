@@ -143,3 +143,7 @@ bash linux/test/check_temporal_pair.sh
 No package/release was rebuilt or published. The local update directory contains
 only the ASI, matching runtime modules and copy instructions for an existing
 v0.1.1 Z1 Turbo installation.
+
+The subsequent `v0.1.1-z1e.5` release includes these runtime changes, all three
+matching reconstruction/flow modules, the NR Control options and INI defaults
+in the full RDNA3 Turbo package.

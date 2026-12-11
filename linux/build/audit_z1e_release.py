@@ -23,6 +23,7 @@ NETWORKS = (
     'int4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra/shaders',
     'int4/silver-ultra-variants/conservative',
     'int4/silver-ultra-variants/wide',
+    'int4/silver-ultra-variants/wide-budget',
     'int4/silver-ultra-variants/maximum',
 )
 CONSUMERS = ('reshade/dlssnr_amd.addon64', 'int4/reshade/dlssnr_amd.addon64',
@@ -128,6 +129,8 @@ def main():
                     raise ValueError('runtime lacks the Interleaved motion ABI guard: ' + name)
                 if b'Neural reconstruction shader ABI mismatch' not in data:
                     raise ValueError('runtime lacks the neural reconstruction ABI guard: ' + name)
+                if b'Temporal pair/flow shader ABI mismatch' not in data:
+                    raise ValueError('runtime lacks the two-history/flow ABI guard: ' + name)
             if name.endswith('/runtime/runtime_seamless.spv'):
                 check_residual_shader(data, name)
             if name.endswith('/runtime/runtime_seamless_pair.spv'):
@@ -183,11 +186,23 @@ def main():
         config.read_string(text)
         if config.has_section('Reuse') or not config.getboolean('Temporal', 'Enabled') or config.getint('Temporal', 'Interval') != 2:
             raise ValueError('incorrect temporal defaults: ' + name)
+        if (config.getint('Temporal', 'HistoryFrames') != 2 or config.getboolean('Temporal', 'OpticalFlowLite') or
+                config.getint('Temporal', 'OpticalFlowResolution') != 50):
+            raise ValueError('incorrect two-history/flow defaults: ' + name)
         if config.getboolean('RenoDX', 'NRDittoRelight'):
             raise ValueError('Ditto Lighting must default off: ' + name)
         for key, default in (('NRReconstructionLight', 1.25), ('NRReconstructionDetail', 1.25), ('NRDittoSharpness', 1.0)):
             if config.getfloat('RenoDX', key) != default:
                 raise ValueError('incorrect neural reconstruction default: ' + name + ' ' + key)
+    qualification = json.loads((ROOT / 'docs/SILVER-WIDE-BOUNDED.json').read_text())
+    for mode, directory in (('exact', 'wide'), ('budget', 'wide-budget')):
+        prefix = 'int4/silver-ultra-variants/' + directory + '/'
+        for relative, expected in qualification['qualified_shader_sha256'][mode].items():
+            if hashes.get(prefix + relative) != expected:
+                raise ValueError('release differs from qualified Wide shader: ' + prefix + relative)
+        marker = prefix + 'wide-speed.json'
+        if marker not in hashes:
+            raise ValueError('missing Wide optimization marker: ' + directory)
     license_name = 'dlssnr-amd/shaders/runtime/Seamless-MIT-LICENSE.txt'
     license_hash = hashlib.sha256((ROOT / 'linux/shaders/passes/include/seamless/LICENSE.txt').read_bytes()).hexdigest()
     if hashes.get(license_name) != license_hash or 'Turbo-Temporal.txt' not in hashes:
@@ -235,6 +250,9 @@ def main():
         'residual_lighting_abi': {'descriptors': 19, 'push_bytes': 60,
                                   'shader_sha256': hashes[next(iter(residual_names))],
                                   'matching_network_folders': len(residual_names)},
+        'temporal_pair_abi': {'descriptors': 27, 'push_bytes': 80, 'history_frames': 2},
+        'optical_flow_lite_abi': {'descriptors': 6, 'push_bytes': 48, 'default_enabled': False, 'default_resolution_percent': 50},
+        'wide_variants_match_gpu_qualification': True,
         'file_sha256': hashes, 'file_bytes': sizes,
         'qualification': 'Existing Motion and full-NR validation; real game/HDR/FG x4 presentation unverified',
     }

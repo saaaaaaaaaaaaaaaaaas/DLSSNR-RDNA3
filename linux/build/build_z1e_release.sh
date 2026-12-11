@@ -16,11 +16,22 @@ case "$out" in "$(pwd)"/*) ;; *) echo 'release output must be inside this worktr
 version=$(bash linux/build/version.sh)
 [[ "$version" != *-dirty ]] || { echo 'commit release inputs before building' >&2; exit 2; }
 mkdir -p -- "$out/release"
+asset=${NR_RELEASE_ASSET_NAME:-}
+if [[ -n "$asset" ]]; then
+    [[ "$asset" == "$(basename -- "$asset")" && "$asset" == *.tar.gz ]] || {
+        echo 'NR_RELEASE_ASSET_NAME must be a .tar.gz basename' >&2; exit 2;
+    }
+fi
 echo "Building $version: RDNA3 / x86_64 / Z1 Extreme Turbo"
 bash fetch_deps.sh
 bash linux/build/build_vulkan_loader.sh
 bash linux/test/check_rdna3_port.sh
 bash linux/build/build_package.sh "$out/package-build"
 archive="linux/package/DLSS-NR-AMD-Vulcan-Linux-$version-Z1E-Turbo-Temporal-RDNA-3.tar.gz"
+if [[ -n "$asset" && "${archive##*/}" != "$asset" ]]; then
+    destination="${archive%/*}/$asset"
+    mv -- "$archive" "$destination"
+    archive=$destination
+fi
 python3 linux/build/audit_z1e_release.py --archive "$archive" --out "$out/release"
 echo "Release ready: $out/release"
