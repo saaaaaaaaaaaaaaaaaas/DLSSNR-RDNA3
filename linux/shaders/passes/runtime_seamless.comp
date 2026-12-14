@@ -1,7 +1,5 @@
 #version 460
-#ifdef NR_TEMPORAL_PAIR
 #extension GL_GOOGLE_include_directive : require
-#endif
 // Causal Vulkan adaptation of the residual/validation ideas in optimizer-fps-dlss5
 // (Yuri Grib, MIT); see include/seamless/LICENSE.txt. No future frame or GPU->CPU
 // scheduling feedback. Gain/detail decomposition stays in the model input domain.
@@ -37,12 +35,18 @@ layout(binding=25, rg32f) uniform writeonly image2D next_motion;
 layout(binding=26) uniform sampler2D lite_flow;
 layout(binding=27, rgba16f) uniform readonly image2D previous_phase;
 layout(binding=28, rgba16f) uniform writeonly image2D next_phase;
+layout(binding=29, rgba16f) uniform readonly image2D previous_quality;
+layout(binding=30, rgba16f) uniform image2D next_quality;
+layout(binding=31, rg32f) uniform image2D refined_motion;
 #else
 layout(binding=19, rgba16f) uniform readonly image2D previous_phase;
 layout(binding=20, rgba16f) uniform writeonly image2D next_phase;
+layout(binding=21, rgba16f) uniform readonly image2D previous_quality;
+layout(binding=22, rgba16f) uniform image2D next_quality;
+layout(binding=23, rg32f) uniform image2D refined_motion;
 #endif
 layout(push_constant) uniform Push {
-    uint width, height, mode, valid; // 0 project; 1 full update; 2 skip update; 3 compose; 4 gain
+    uint width, height, mode, valid; // 0 project; 1 full update; 2 skip update; 3 compose; 4 gain; 5 half; 6 quarter; 7 motion
     float scale_x, scale_y, depth_tolerance, color_tolerance;
     uint has_depth, reversed_z, fill, visualize;
     uint round_u8, age;
@@ -52,11 +56,17 @@ layout(push_constant) uniform Push {
 #else
     layout(offset=60) uint samples;
 #endif
-    uint options;
+#ifdef NR_TEMPORAL_PAIR
+    layout(offset=100) uint options;
+#else
+    layout(offset=68) uint options;
+#endif
 } pc;
 
 const uint ADAPTIVE_CHROMA=1u, HYBRID_LIGHTING=2u, PHASE_CORRECTION=4u,
            ADAPTIVE_FILL=8u, BLEND_HISTORIES=16u;
+const uint DETAIL=32u, REACTIVE=64u, CLIP_EDIT=128u, REFINE=256u, RECOVERY=512u,
+           GLOBAL_PHASE=1024u, MULTISCALE=2048u;
 bool enabled(uint flag) { return (pc.options&flag)!=0u; }
 
 bool finite3(vec3 x) { return !any(isnan(x)) && !any(isinf(x)); }
@@ -96,7 +106,7 @@ float color_weight(vec3 a,vec3 b) {
     }
     return 1-smoothstep(t,2*t,chroma); // surface identity independent of exposure/luminance
 }
-vec2 vector_at(ivec2 p) {
+vec2 engine_vector(ivec2 p) {
     ivec2 sz=imageSize(motion);
     // Nearest engine vector: filtering foreground/background velocities is
     // particularly damaging to a thin sword. Color/depth validate its endpoint.
@@ -119,6 +129,7 @@ vec3 lit_color(vec3 base,vec3 gain) {
 float exposure_ratio(vec3 current,vec3 previous) {
     return clamp((luma(current)+kFloor)/(luma(previous)+kFloor),0.125,8.0);
 }
+#include "include/seamless/quality.glsl"
 float input_change(ivec2 p,vec3 c) {
     vec2 q=vec2(p)+vector_at(p);
     if(any(isnan(q))||any(isinf(q))||!inside(q)) return 3;
@@ -155,7 +166,7 @@ void reproject(ivec2 p) {
         detail+=wd*e.rgb*exposure_ratio(c,g.rgb);dw+=wd;
         tone+=wt*low.rgb;target+=wt*a;stats+=wt*h;tw+=wt;
     }
-    imageStore(projected,p,vec4(dw>1e-5?detail/dw:vec3(0),clamp(dw,0,1)));
+    imageStore(projected,p,cubic_detail(q,c,d,vec4(dw>1e-5?detail/dw:vec3(0),clamp(dw,0,1))));
     imageStore(projected_tone,p,vec4(tw>1e-5?tone/tw:vec3(0),clamp(tw,0,1)));
     imageStore(projected_target,p,tw>1e-5?target/tw:vec4(0));
     imageStore(projected_statistics,p,tw>1e-5?stats/tw:vec4(0));
@@ -271,9 +282,17 @@ vec3 correct_phase(ivec2 p,vec3 c,vec3 result) {
     imageStore(next_phase,p,state);
     return result;
 }
+#include "include/seamless/bands.glsl"
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if(any(greaterThanEqual(p,ivec2(pc.width,pc.height)))) return;
+    if(pc.mode==7u) {refine_motion(p);return;}
+    if(pc.mode==6u) {update_band(p,4);return;}
+    if(pc.mode==5u) {
+        if(enabled(MULTISCALE)) update_band(p,2);
+        if(enabled(GLOBAL_PHASE)) track_global(p);
+        return;
+    }
     if(pc.mode==0u) {reproject(p);return;}
     vec4 src=texelFetch(shown,p,0);
     if(pc.mode==4u) {
@@ -289,6 +308,13 @@ void main() {
         vec4 d=imageLoad(next_residual,p),t=imageLoad(next_tone,p);
         // Fine-detail trust does not modulate the low-frequency lighting field.
         vec3 outc=lit_color(src.rgb,t.rgb)+d.rgb*smoothstep(0.1,0.9,d.a);
+        if(pc.valid!=0u && pc.age!=0u && enabled(DETAIL|RECOVERY)) {
+            vec3 correction=recover_texture(p,src.rgb,d);
+            if(enabled(REACTIVE)) correction*=reactive_weight(p,src.rgb);
+            outc+=correction;
+        }
+        if(enabled(MULTISCALE) && t.a>.05) outc+=band_delta(p);
+        if(enabled(GLOBAL_PHASE)) outc=apply_global(p,outc);
         if(enabled(PHASE_CORRECTION)) outc=correct_phase(p,src.rgb,outc);
         if(pc.round_u8!=0u) outc=round(clamp(outc,0,1)*255)/255;
         if(pc.visualize!=0u) outc=mix(vec3(1,0,0),vec3(0,1,0),min(d.a,t.a));
@@ -306,6 +332,7 @@ void main() {
             }
             float response=max(smoothstep(0.15,0.8,input_change(p,src.rgb)),smoothstep(2,8,length(vector_at(p))));
             float alpha=mix(max(0.35,1-0.65*old.a),0.95,response);
+            if(enabled(REACTIVE)) alpha=mix(1.0,alpha,reactive_weight(p,src.rgb));
             detail=mix(clamp(old.rgb,lo,hi),detail,alpha);
         }
         stabilize(p,src.rgb,a,detail,finite3(fresh)?1:0,true);
@@ -314,6 +341,10 @@ void main() {
         if(low.a<0.05) {
             a.rgb=pc.fill!=0u&&pc.valid!=0u?fill_tone(p,src.rgb,depth_at(p),a.a):vec3(0);
             d=vec4(0);
+        }
+        if(d.a>0.0) {
+            if(enabled(REACTIVE)) d.a*=reactive_weight(p,src.rgb);
+            if(enabled(CLIP_EDIT)) d.rgb=clip_edit(p,src.rgb,d.rgb);
         }
         stabilize(p,src.rgb,a,d.rgb,d.a,false);
     }

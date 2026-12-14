@@ -2267,13 +2267,13 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         SeamlessHistory::check_shader(adapters/"runtime_seamless.spv");
         impl_->seamless_pipeline.create(s.ctx,(adapters/"runtime_seamless.spv").string(),{},sizeof(SeamlessHistory::Push),
             {&s.tex_in,&s.surf0,&t.flow[0],&t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,
-             &t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0});
-        SeamlessHistory::check_extension(adapters/"runtime_seamless_pair.spv",28,96);
+             &t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&t.flow[0]});
+        SeamlessHistory::check_extension(adapters/"runtime_seamless_pair.spv",31,100);
         SeamlessHistory::check_extension(adapters/"runtime_flow_lite.spv",5,44);
         impl_->seamless_pair_pipeline.create(s.ctx,(adapters/"runtime_seamless_pair.spv").string(),{},sizeof(SeamlessHistory::PairPush),
             {&s.tex_in,&s.surf0,&t.flow[0],&t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,
              &t.depth,&t.depth,&t.depth,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&s.surf0,
-             &t.depth,&t.depth,&t.depth,&t.depth,&t.depth,&t.depth,&t.flow[0],&s.tex_in,&s.surf0,&s.surf0});
+             &t.depth,&t.depth,&t.depth,&t.depth,&t.depth,&t.depth,&t.flow[0],&s.tex_in,&s.surf0,&s.surf0,&s.surf0,&s.surf0,&t.flow[0]});
         impl_->flow_lite_pipeline.create(s.ctx,(adapters/"runtime_flow_lite.spv").string(),{},sizeof(SeamlessHistory::FlowPush),
             {&s.tex_in,&t.depth,&t.flow[0],&t.depth,&t.flow[0],&s.surf0});
 #else
@@ -3118,8 +3118,19 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
     uint32_t reconstruction_phase=0;
     reuse_frame=impl_->reuse && temporal && c.reuse_every>=2 && c.apply_model && !mask;
     if(reuse_frame) {
+        const auto& cfg=c.temporal;
+        const uint32_t options=uint32_t(cfg.adaptive_chroma) | (uint32_t(cfg.hybrid_lighting)<<1) |
+            (uint32_t(cfg.phase_correction)<<2) | (uint32_t(cfg.adaptive_fill)<<3) | (uint32_t(cfg.blend_histories)<<4) |
+            (uint32_t(cfg.temporal_detail)<<5) |
+            (uint32_t(cfg.reactive_mask)<<6) |
+            (uint32_t(cfg.variance_clipping)<<7) |
+            (uint32_t(cfg.motion_refinement)<<8) |
+            (uint32_t(cfg.detail_recovery)<<9) |
+            (uint32_t(cfg.global_phase)<<10) |
+            (uint32_t(cfg.multi_scale)<<11);
+
         auto& state=impl_->seamless[temporal->feature];
-        if(state&&state->ctx&&!state->matches(c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,c.temporal.phase_correction)) {
+        if(state&&state->ctx&&!state->matches(c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,c.temporal.phase_correction,options)) {
             auto replacement=std::make_unique<SeamlessHistory>();replacement->cadence=state->cadence;
             impl_->retired_temporal.push_back({std::move(state),impl_->gpu_uses});state=std::move(replacement);
         }
@@ -3131,10 +3142,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         seamless->settings=settings;
         auto& cadence=impl_->seamless_clock?impl_->seamless_clock->features[temporal->feature]:seamless->cadence;
         // History encodings and per-phase statistics must not leak between A/B settings.
-        const auto& cfg=c.temporal;
-        const uint32_t options=uint32_t(cfg.adaptive_chroma) | (uint32_t(cfg.hybrid_lighting)<<1) |
-            (uint32_t(cfg.phase_correction)<<2) | (uint32_t(cfg.adaptive_fill)<<3) | (uint32_t(cfg.blend_histories)<<4);
-        if(seamless->options!=options || (cfg.phase_correction&&seamless->interval!=uint32_t(c.reuse_every)))
+        if(seamless->options!=options || ((cfg.phase_correction||cfg.global_phase)&&seamless->interval!=uint32_t(c.reuse_every)))
             seamless->have=false;
         seamless->options=options;
         seamless->interval=c.reuse_every;
@@ -3648,7 +3656,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
     if(seamless) {
         if(!seamless->ctx) {
             seamless->create(s.ctx,impl_->seamless_shaders,s.tex_in,s.surf0,t.flow[0],t.depth,
-                             c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,c.temporal.phase_correction);
+                             c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,c.temporal.phase_correction,seamless->options);
             nr::logf("[nr] temporal: %d previous histories, Optical Flow Lite %s, flow resolution %d%% of NR input (%ux%u)",
                      c.temporal.history_frames,c.temporal.optical_flow_lite?"on":"off",c.temporal.optical_flow_resolution,
                      seamless->flow_field.w,seamless->flow_field.h);

@@ -81,6 +81,13 @@ void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::st
         else if(key=="phasecorrection") t.phase_correction=*b;
         else if(key=="adaptivefill") t.adaptive_fill=*b;
         else if(key=="blendhistories") t.blend_histories=*b;
+        else if(key=="temporaldetail") t.temporal_detail=*b;
+        else if(key=="reactivemask") t.reactive_mask=*b;
+        else if(key=="varianceclipping") t.variance_clipping=*b;
+        else if(key=="motionrefinement") t.motion_refinement=*b;
+        else if(key=="detailrecovery") t.detail_recovery=*b;
+        else if(key=="globalphase") t.global_phase=*b;
+        else if(key=="multiscale") t.multi_scale=*b;
         else if(key=="opticalflowlite") t.optical_flow_lite=*b;
     }
 }
@@ -2025,6 +2032,14 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "PhaseCorrection = %d\n"
         "AdaptiveFill = %d\n"
         "BlendHistories = %d\n"
+        "; Frame-wide quality experiments. MultiScale and GlobalPhase allocate additional histories.\n"
+        "TemporalDetail = %d\n"
+        "ReactiveMask = %d\n"
+        "VarianceClipping = %d\n"
+        "MotionRefinement = %d\n"
+        "DetailRecovery = %d\n"
+        "GlobalPhase = %d\n"
+        "MultiScale = %d\n"
         "HistoryFrames = %d\n"
         "; 1: original reconstruction; 2: analyze t-1 and t-2 using composed engine motion.\n"
         "OpticalFlowLite = %d\n"
@@ -2032,6 +2047,7 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "; Local fine-detail motion correction. Resolution: 25, 50 or 100 percent of NR input.\n",
         int(t.enabled),t.interval,double(t.depth),double(t.color),int(t.hole_fill),int(t.confidence),int(t.gpu_timing),
         int(t.adaptive_chroma),int(t.hybrid_lighting),int(t.phase_correction),int(t.adaptive_fill),int(t.blend_histories),
+        int(t.temporal_detail),int(t.reactive_mask),int(t.variance_clipping),int(t.motion_refinement),int(t.detail_recovery),int(t.global_phase),int(t.multi_scale),
         t.history_frames,int(t.optical_flow_lite),t.optical_flow_resolution);
 }
 

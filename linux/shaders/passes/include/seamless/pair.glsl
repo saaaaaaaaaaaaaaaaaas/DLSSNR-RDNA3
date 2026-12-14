@@ -63,9 +63,12 @@ void reproject(ivec2 p) {
         Projection refined=gather_history(previous_residual,previous_guide,previous_tone,
                                           previous_target,previous_statistics,fineq,c,d);
         // Flow must not trade surface confidence for a nominally sharper sample.
-        if(refined.detail.a>=latest.detail.a*0.9) latest.detail=refined.detail;
+        bool accept=refined.detail.a>=latest.detail.a*0.9;
+        if(enabled(REFINE)) accept=accept&&motion_cost(p,c,d,fineq-vec2(p))<=motion_cost(p,c,d,q-vec2(p))+.05;
+        if(accept) latest.detail=refined.detail;
         else fineq=q;
     }
+    latest.detail=cubic_detail(fineq,c,d,latest.detail);
     if(pc.older_valid!=0u && enabled(BLEND_HISTORIES)) {
         vec2 q2;
         bool valid=older_coordinate(q,c,d,q2);

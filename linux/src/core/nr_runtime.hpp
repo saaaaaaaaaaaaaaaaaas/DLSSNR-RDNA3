@@ -31,6 +31,13 @@ struct TemporalSettings {
     bool phase_correction = false;
     bool adaptive_fill = false;
     bool blend_histories = false;
+    bool temporal_detail = false;
+    bool reactive_mask = false;
+    bool variance_clipping = false;
+    bool motion_refinement = false;
+    bool detail_recovery = false;
+    bool global_phase = false;
+    bool multi_scale = false;
     int history_frames = 2;
     bool optical_flow_lite = false;
     int optical_flow_resolution = 50; // percent of the NR input width/height

@@ -42,7 +42,7 @@ def check_residual_shader(data, name):
         if op == 72 and n == 5 and words[i + 3] == 35:
             offsets.add(words[i + 4])
         i += n
-    if bindings != set(range(21)) or not {60, 64} <= offsets or 56 in offsets:
+    if bindings != set(range(24)) or not {60, 68} <= offsets or 56 in offsets:
         raise ValueError('residual lighting ABI mismatch: ' + name)
 
 
@@ -76,7 +76,7 @@ def check_temporal_extension(data, name, count, last_offset):
         i += n
     if bindings != set(range(count)) or last_offset not in offsets:
         raise ValueError('temporal pair/flow ABI mismatch: ' + name)
-    if count == 29 and (80 not in offsets or 76 in offsets or 56 in offsets):
+    if count == 32 and (80 not in offsets or 76 in offsets or 56 in offsets):
         raise ValueError('pair shader must be rejected by the original host: ' + name)
 
 
@@ -134,7 +134,7 @@ def main():
             if name.endswith('/runtime/runtime_seamless.spv'):
                 check_residual_shader(data, name)
             if name.endswith('/runtime/runtime_seamless_pair.spv'):
-                check_temporal_extension(data, name, 29, 96)
+                check_temporal_extension(data, name, 32, 100)
             if name.endswith('/runtime/runtime_flow_lite.spv'):
                 check_temporal_extension(data, name, 6, 44)
             if name.endswith('/renodx/renodx_il_mv.spv'):
@@ -189,7 +189,7 @@ def main():
         if (config.getint('Temporal', 'HistoryFrames') != 2 or config.getboolean('Temporal', 'OpticalFlowLite') or
                 config.getint('Temporal', 'OpticalFlowResolution') != 50):
             raise ValueError('incorrect two-history/flow defaults: ' + name)
-        for key in ('AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'BlendHistories'):
+        for key in ('AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'BlendHistories', 'TemporalDetail', 'ReactiveMask', 'VarianceClipping', 'MotionRefinement', 'DetailRecovery', 'GlobalPhase', 'MultiScale'):
             if config.getboolean('Temporal', key):
                 raise ValueError('shadow experiment enabled by default: ' + key)
         if config.getboolean('RenoDX', 'NRDittoRelight'):
@@ -250,10 +250,10 @@ def main():
         'target': 'RDNA3 / ROG Ally Z1 Extreme / Linux-Proton x86_64',
         'profile': 'z1-extreme-turbo', 'model_free': True, 'files': len(hashes),
         'spirv_val_passed': len(shader_names), 'runtime_consumer_sha256': binaries,
-        'residual_lighting_abi': {'descriptors': 21, 'push_bytes': 68,
+        'residual_lighting_abi': {'descriptors': 24, 'push_bytes': 72,
                                   'shader_sha256': hashes[next(iter(residual_names))],
                                   'matching_network_folders': len(residual_names)},
-        'temporal_pair_abi': {'descriptors': 29, 'push_bytes': 100, 'history_frames': 2},
+        'temporal_pair_abi': {'descriptors': 32, 'push_bytes': 104, 'history_frames': 2},
         'optical_flow_lite_abi': {'descriptors': 6, 'push_bytes': 48, 'default_enabled': False, 'default_resolution_percent': 50},
         'wide_variants_match_gpu_qualification': True,
         'file_sha256': hashes, 'file_bytes': sizes,

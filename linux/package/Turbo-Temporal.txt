@@ -25,3 +25,12 @@ PhaseCorrection suppresses recurring differences between full and skipped output
 AdaptiveFill prioritizes nearby lighting donors when HoleFill is enabled.
 BlendHistories mixes compatible samples when HistoryFrames is 2.
 Change one control at a time and allow several full passes for history warmup.
+
+Frame-wide tests (default off)
+TemporalDetail uses bounded cubic detail reprojection.
+ReactiveMask responds to localized shading changes.
+VarianceClipping limits transferred YCoCg detail outliers.
+MotionRefinement checks nearby surface motion.
+DetailRecovery infers missing texture response from local samples.
+GlobalPhase stabilizes recurring changes across brightness levels.
+MultiScale adds a quarter and half resolution history pyramid.

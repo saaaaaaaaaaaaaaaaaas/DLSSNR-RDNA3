@@ -1276,6 +1276,20 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
                  "Prefer nearby compatible lighting. Requires Fill rejected enhancement.");
         ini_flag(ini,"Blend two histories","Temporal","BlendHistories","0",
                  "Mix compatible detail and lighting using both previous histories. Requires two histories.");
+        ini_flag(ini,"Temporal detail reconstruction","Temporal","TemporalDetail","0",
+                 "Use bounded Catmull-Rom interpolation and recover local texture contrast.");
+        ini_flag(ini,"Reactive mask","Temporal","ReactiveMask","0",
+                 "Fade stale detail on changing highlights, effects and moving reflections.");
+        ini_flag(ini,"YCoCg variance clipping","Temporal","VarianceClipping","0",
+                 "Limit transferred brightness and color outliers using a local 3x3 neighborhood.");
+        ini_flag(ini,"Motion vector refinement","Temporal","MotionRefinement","0",
+                 "Validate adjacent motion at surface boundaries. Works with or without Optical Flow Lite.");
+        ini_flag(ini,"Adaptive detail recovery","Temporal","DetailRecovery","0",
+                 "Estimate missing enhancement from the current texture and compatible nearby edits.");
+        ini_flag(ini,"Global phase stabilization","Temporal","GlobalPhase","0",
+                 "Stabilize repeating changes in brightness, saturation, contrast and detail across the frame.");
+        ini_flag(ini,"Multi-scale reconstruction (experimental)","Temporal","MultiScale","0",
+                 "Filter low, middle and high frequency bands at quarter, half and full resolution. Uses extra GPU memory.");
         ini_flag(ini,"Show reconstruction confidence","Temporal","Confidence","0","Green is trusted detail. Red is rejected history or spatial reconstruction.");
         ini_flag(ini,"Log reconstruction GPU time","Temporal","GpuTiming","1","Nonblocking GPU timestamps and full/reconstructed/unexpected inference counts in the NR log.");
     }

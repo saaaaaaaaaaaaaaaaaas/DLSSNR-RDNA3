@@ -17,6 +17,9 @@ struct SeamlessHistory {
     nrvk::Kernel reproject[3], flow_kernel[3];
     VkSampler sampler{};
     nrvk::Context::Image phases[3]{};
+    nrvk::Context::Image quality[3]{},refined_motion{};
+    static constexpr uint32_t refine=256, global=1024, multiscale=2048;
+    uint32_t allocations{};
     bool track_phases=false;
     uint32_t options{}, interval{}, current{};
     bool have{};
@@ -29,24 +32,24 @@ struct SeamlessHistory {
         uint32_t width,height,mode,valid;
         float scale_x,scale_y,depth_tolerance,color_tolerance;
         uint32_t has_depth,reversed_z,fill,visualize,round_u8,age;
-        uint32_t reserved{},samples{},options{};
+        uint32_t reserved{},samples{},padding{},options{};
     };
-    static_assert(sizeof(Push)==68&&offsetof(Push,samples)==60);
+    static_assert(sizeof(Push)==72&&offsetof(Push,samples)==60);
     struct PairPush {
         uint32_t width,height,mode,valid;
         float scale_x,scale_y,depth_tolerance,color_tolerance;
         uint32_t has_depth,reversed_z,fill,visualize,round_u8,age;
-        uint32_t reserved[6]{},samples{},older_valid{},flow_enabled{},flow_divisor{},options{};
+        uint32_t reserved[6]{},samples{},older_valid{},flow_enabled{},flow_divisor{},padding{},options{};
     };
     struct FlowPush {
         uint32_t width,height,mode,valid,divisor;
         float scale_x,scale_y,depth_tolerance,color_tolerance;
         uint32_t has_depth,reversed_z,abi=1;
     };
-    static_assert(sizeof(PairPush)==100&&offsetof(PairPush,samples)==80);
+    static_assert(sizeof(PairPush)==104&&offsetof(PairPush,samples)==80);
     static_assert(sizeof(FlowPush)==48&&offsetof(FlowPush,abi)==44);
-    bool matches(int histories,bool flow,int resolution,bool phase=false) const {
-        return track_phases==phase&&banks==(histories>=2?3u:2u)&&flow_enabled==flow&&
+    bool matches(int histories,bool flow,int resolution,bool phase=false,uint32_t flags=0) const {
+        return allocations==(flags&(refine|global|multiscale))&&track_phases==phase&&banks==(histories>=2?3u:2u)&&flow_enabled==flow&&
                (!flow||flow_divisor==uint32_t(resolution<=25?4:resolution<=50?2:1));
     }
     static void check_extension(const std::filesystem::path& path,uint32_t binding,uint32_t offset) {
@@ -66,8 +69,8 @@ struct SeamlessHistory {
         for(size_t i=5;i<code.size();) {
             const uint32_t n=code[i]>>16,op=code[i]&0xffffu;
             if(!n||i+n>code.size()) break;
-            if(op==71&&n==4&&code[i+2]==33&&code[i+3]==20) fields=true;
-            if(op==72&&n==5&&code[i+3]==35&&code[i+4]==64) samples=true;
+            if(op==71&&n==4&&code[i+2]==33&&code[i+3]==23) fields=true;
+            if(op==72&&n==5&&code[i+3]==35&&code[i+4]==68) samples=true;
             i+=n;
         }
         if(!fields||!samples) throw std::runtime_error("Residual shader ABI mismatch: replace the runtime and every runtime_seamless.spv together");
@@ -75,12 +78,13 @@ struct SeamlessHistory {
     void create(nrvk::Context& c, const std::filesystem::path& shaders,
                 nrvk::Context::Image& shown, nrvk::Context::Image& answer,
                 nrvk::Context::Image& motion, nrvk::Context::Image& depth,
-                int histories=1,bool flow=false,int resolution=50,bool phase=false) {
+                int histories=1,bool flow=false,int resolution=50,bool phase=false,uint32_t flags=0) {
+        allocations=flags&(refine|global|multiscale);
         track_phases=phase;
         check_shader(shaders/"runtime_seamless.spv");
         banks=histories>=2?3:2;flow_enabled=flow;pair=banks==3||flow;
         flow_divisor=resolution<=25?4:resolution<=50?2:1;
-        if(pair) check_extension(shaders/"runtime_seamless_pair.spv",28,96);
+        if(pair) check_extension(shaders/"runtime_seamless_pair.spv",31,100);
         if(flow) check_extension(shaders/"runtime_flow_lite.spv",5,44);
         ctx=&c;
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -92,7 +96,15 @@ struct SeamlessHistory {
         const size_t pending=c.pending.size();
         try {
             NRVK_CHECK(vkCreateSampler(c.device,&si,nullptr,&sampler));
+            refined_motion=c.image(flags&refine?shown.w:1,flags&refine?shown.h:1,VK_FORMAT_R32G32_SFLOAT,false);
+            c.transition(refined_motion,VK_IMAGE_LAYOUT_GENERAL);
+            // Pack half-resolution planes two per row. The quarter bands use
+            // the upper left of their own planes, with no cross-plane filtering.
+            const uint32_t planes=(flags&global?5:0)+(flags&multiscale?4:0);
             for(uint32_t k=0;k<banks;++k) {
+                quality[k]=c.image(planes?2*((shown.w+1)/2):1,planes?((planes+1)/2)*((shown.h+1)/2):1,
+                                   VK_FORMAT_R16G16B16A16_SFLOAT,false);
+                c.transition(quality[k],VK_IMAGE_LAYOUT_GENERAL);
                 // Both usages are required: storage when written, sampled by
                 // the next frame. Keep the owning view sampler-free so writes
                 // bind as storage; the read aliases use the shared sampler.
@@ -141,7 +153,7 @@ struct SeamlessHistory {
                     r2.sampler=g2.sampler=t2.sampler=a2.sampler=s2.sampler=mv.sampler=of.sampler=sampler;
                     images.insert(images.end(),{&r2,&g2,&t2,&a2,&s2,&mv,&engine_motion[next],&of});
                 }
-                images.insert(images.end(),{&phases[k],&phases[next]});
+                images.insert(images.end(),{&phases[k],&phases[next],&quality[k],&quality[next],&refined_motion});
                 reproject[k].create(c,path,{},pair?sizeof(PairPush):sizeof(Push),images);
                 if(flow) flow_kernel[k].create(c,(shaders/"runtime_flow_lite.spv").string(),{},sizeof(FlowPush),
                                               {&shown,&gs,&motion,&depth,&flow_features,&flow_field});
@@ -167,7 +179,8 @@ struct SeamlessHistory {
             pp.older_valid=banks==3&&p.valid&&valid_frames>=2;pp.flow_enabled=flow_enabled;pp.flow_divisor=flow_divisor;
             vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pp),&pp);
         } else vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Push),&p);
-        vkCmdDispatch(cmd,(p.width+7)/8,(p.height+7)/8,1);barrier(cmd);
+        const uint32_t tile=p.mode==6?32:p.mode==5?16:8;
+        vkCmdDispatch(cmd,(p.width+tile-1)/tile,(p.height+tile-1)/tile,1);barrier(cmd);
     }
     void project(VkCommandBuffer cmd,Push p) {
         if(!ctx->pending.empty()) {
@@ -186,12 +199,15 @@ struct SeamlessHistory {
                 vkCmdDispatch(cmd,(flow_field.w+7)/8,(flow_field.h+7)/8,1);barrier(cmd);
             }
         }
+        if(p.options&refine) {p.mode=7;dispatch(cmd,reproject[current],p);}
         p.samples=p.valid?history_samples:0;p.mode=0;dispatch(cmd,reproject[current],p);
     }
     void finish(VkCommandBuffer cmd,Push p,bool full) {
         p.samples=p.valid?history_samples:0;
         if(full) {p.mode=4;dispatch(cmd,reproject[current],p);} // fresh log-gain, computed once per model pixel
         p.mode=full?1:2;dispatch(cmd,reproject[current],p);
+        if(p.options&multiscale) {p.mode=6;dispatch(cmd,reproject[current],p);}
+        if(p.options&(global|multiscale)) {p.mode=5;dispatch(cmd,reproject[current],p);}
         p.mode=3;dispatch(cmd,reproject[current],p); // identical composition on both cadence phases
         history_samples=p.valid?std::min(history_samples+1,3u):1u;
         current=(current+1)%banks;have=true;valid_frames=std::min(valid_frames+1,2u);
@@ -200,6 +216,8 @@ struct SeamlessHistory {
         if(!ctx) return;
         for(auto& k:reproject) if(k.device) k.destroy();
         for(auto& k:flow_kernel) if(k.device) k.destroy();
+        ctx->destroy(refined_motion);
+        for(auto& im:quality) ctx->destroy(im);
         for(auto& im:phases) ctx->destroy(im);
         for(auto& im:residual) ctx->destroy(im);
         for(auto& im:guide) ctx->destroy(im);
