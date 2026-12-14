@@ -1249,7 +1249,7 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
         if(ImGui::Combo(tr("Previous histories"),&histories,"1 (original)\0" "2 (t-1 and t-2)\0"))
             ini.set("Temporal","HistoryFrames",std::to_string(histories+1));
         ini_flag(ini,"Optical Flow Lite","Temporal","OpticalFlowLite","0",
-                 "Refines fine-detail motion using current and previous NR inputs. Lighting follows engine vectors. Off + one history restores original reconstruction.");
+                 "Refines fine-detail motion using current and previous NR inputs. Lighting follows engine vectors.");
         std::string flow_text=ini.get("Temporal","OpticalFlowLite","0");
         for(char& ch:flow_text) ch=char(std::tolower(static_cast<unsigned char>(ch)));
         const bool flow=flow_text=="1"||flow_text=="true"||flow_text=="on"||flow_text=="yes";
@@ -1266,6 +1266,16 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
             if(ImGui::IsItemDeactivatedAfterEdit()) {ini.set("Temporal",key,std::to_string(pending[key]));pending.erase(key);}
         }
         ini_flag(ini,"Fill rejected enhancement","Temporal","HoleFill","1","Reconstructs conservative tone from compatible nearby surfaces when detailed history is rejected.");
+        ini_flag(ini,"Adaptive shadow chroma","Temporal","AdaptiveChroma","0",
+                 "Reduce color rejection from small RGB fluctuations near black.");
+        ini_flag(ini,"Hybrid shadow lighting","Temporal","HybridLighting","0",
+                 "Carry bounded additive lighting near black and relative gain in bright areas.");
+        ini_flag(ini,"Correct phase flicker","Temporal","PhaseCorrection","0",
+                 "Compare each reconstructed phase with the last full output on stable dark surfaces.");
+        ini_flag(ini,"Local shadow fill","Temporal","AdaptiveFill","0",
+                 "Prefer nearby compatible lighting. Requires Fill rejected enhancement.");
+        ini_flag(ini,"Blend two histories","Temporal","BlendHistories","0",
+                 "Mix compatible detail and lighting using both previous histories. Requires two histories.");
         ini_flag(ini,"Show reconstruction confidence","Temporal","Confidence","0","Green is trusted detail. Red is rejected history or spatial reconstruction.");
         ini_flag(ini,"Log reconstruction GPU time","Temporal","GpuTiming","1","Nonblocking GPU timestamps and full/reconstructed/unexpected inference counts in the NR log.");
     }

@@ -35,6 +35,11 @@ layout(binding=23) uniform sampler2D older_statistics;
 layout(binding=24) uniform sampler2D previous_motion;
 layout(binding=25, rg32f) uniform writeonly image2D next_motion;
 layout(binding=26) uniform sampler2D lite_flow;
+layout(binding=27, rgba16f) uniform readonly image2D previous_phase;
+layout(binding=28, rgba16f) uniform writeonly image2D next_phase;
+#else
+layout(binding=19, rgba16f) uniform readonly image2D previous_phase;
+layout(binding=20, rgba16f) uniform writeonly image2D next_phase;
 #endif
 layout(push_constant) uniform Push {
     uint width, height, mode, valid; // 0 project; 1 full update; 2 skip update; 3 compose; 4 gain
@@ -42,12 +47,17 @@ layout(push_constant) uniform Push {
     uint has_depth, reversed_z, fill, visualize;
     uint round_u8, age;
 #ifdef NR_TEMPORAL_PAIR
-    layout(offset=64) uint samples;
+    layout(offset=80) uint samples;
     uint older_valid, flow_enabled, flow_divisor;
 #else
-    uint samples;
+    layout(offset=60) uint samples;
 #endif
+    uint options;
 } pc;
+
+const uint ADAPTIVE_CHROMA=1u, HYBRID_LIGHTING=2u, PHASE_CORRECTION=4u,
+           ADAPTIVE_FILL=8u, BLEND_HISTORIES=16u;
+bool enabled(uint flag) { return (pc.options&flag)!=0u; }
 
 bool finite3(vec3 x) { return !any(isnan(x)) && !any(isinf(x)); }
 bool inside(vec2 q) { return all(greaterThanEqual(q,vec2(0))) && all(lessThan(q,vec2(pc.width,pc.height))); }
@@ -75,6 +85,15 @@ float color_weight(vec3 a,vec3 b) {
     vec3 ca=a/max(ya,0.001), cb=b/max(yb,0.001);
     float chroma=max(max(abs(ca.r-cb.r),abs(ca.g-cb.g)),abs(ca.b-cb.b));
     float t=max(pc.color_tolerance,0.001);
+    if(enabled(ADAPTIVE_CHROMA)) {
+        // At low signal a one-code fluctuation can dominate normalized chroma.
+        // Allow it only when absolute RGB also agrees. Depth remains independent.
+        vec3 delta=abs(a-b);
+        float distance=max(delta.r,max(delta.g,delta.b));
+        float noise=(1-smoothstep(0.015,0.07,max(ya,yb)))*
+                    (1-smoothstep(1.0/255.0,3.0/255.0,distance));
+        chroma*=1-noise;
+    }
     return 1-smoothstep(t,2*t,chroma); // surface identity independent of exposure/luminance
 }
 vec2 vector_at(ivec2 p) {
@@ -88,6 +107,13 @@ vec2 vector_at(ivec2 p) {
 const float kFloor=1.0/1024.0;
 const vec3 kLuma=vec3(0.2126,0.7152,0.0722);
 vec3 lit_color(vec3 base,vec3 gain) {
+    // A constant denominator makes the same gain an additive edit in
+    // shadows. Above the transition this matches the relative encoding.
+    if(enabled(HYBRID_LIGHTING)) {
+        vec3 scale=max(base,vec3(0.03125));
+        vec3 edit=scale*(exp2(clamp(gain,vec3(-16),vec3(16)))-1);
+        return base+mix(clamp(edit,-0.03125,0.03125),edit,smoothstep(vec3(0.03125),vec3(0.08),base));
+    }
     return base+max(base,vec3(kFloor))*(exp2(clamp(gain,vec3(-16),vec3(16)))-1);
 }
 float exposure_ratio(vec3 current,vec3 previous) {
@@ -148,6 +174,27 @@ vec4 fresh_low(ivec2 p) {
 vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance) {
     vec3 sum=vec3(0);float ws=0,vs=0;
     const ivec2 dir[8]=ivec2[8](ivec2(1,0),ivec2(1,1),ivec2(0,1),ivec2(-1,1),ivec2(-1,0),ivec2(-1,-1),ivec2(0,-1),ivec2(1,-1));
+    if(enabled(ADAPTIVE_FILL)) {
+        const int radius[5]=int[5](1,2,4,8,24);
+        float y=luma(c);
+        for(int r=0;r<5;r++) {
+            for(int i=0;i<8;i++) {
+                ivec2 t=bounded(p+dir[i]*radius[r]);
+                vec4 g=imageLoad(projected_tone,t);
+                if(!(g.a>0.05)) continue;
+                vec3 donor=color_at(t);
+                float w=depth_weight(d,depth_at(t))*color_weight(c,donor)*g.a;
+                // Reject a ray crossing a shadow boundary even when its endpoints match.
+                float middle=luma(color_at((t+p)/2));
+                float edge=max(abs(y-luma(donor)),abs(y-middle))/(y+0.02);
+                w*=(1-smoothstep(0.12,0.5,edge))/float(radius[r]);
+                vec4 a=imageLoad(projected_target,t);
+                sum+=vec3(dot(a.rgb,kLuma))*w;vs+=a.a*w;ws+=w;
+            }
+            if(ws>=0.25) break;
+        }
+        variance=ws>1e-5?vs/ws:0;return ws>1e-5?sum/ws:vec3(0);
+    }
     for(int r=0;r<2;r++) for(int i=0;i<8;i++) {
         ivec2 t=bounded(p+dir[i]*(r==0?4:24));vec4 g=imageLoad(projected_tone,t),a=imageLoad(projected_target,t);
         float w=depth_weight(d,depth_at(t))*color_weight(c,color_at(t))*g.a/(1.0+float(r));
@@ -190,6 +237,40 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
     imageStore(next_residual,p,vec4(finite3(detail)?clamp(detail,vec3(-65504),vec3(65504)):vec3(0),clamp(detail_conf,0,1)));
     imageStore(next_guide,p,vec4(c,depth_at(p)));
 }
+// x holds full-pass output gain, yzw hold the uncorrected bias of each
+// skipped phase. A sentinel prevents a cut or disocclusion from inventing a reference.
+vec3 correct_phase(ivec2 p,vec3 c,vec3 result) {
+    vec4 state=vec4(-32,0,0,0);
+    vec2 mv=vector_at(p),q=vec2(p)+mv;
+    float y=luma(c);
+    float dark=1-smoothstep(0.04,0.16,y);
+    if(pc.valid!=0u && dark>0 && inside(q) && length(mv)<5) {
+        ivec2 t=bounded(ivec2(round(q)));
+        vec4 g=texelFetch(previous_guide,t,0);
+        float change=abs(log2((y+0.01)/(luma(g.rgb)+0.01)));
+        if(change<0.22 && depth_weight(depth_at(p),g.a)*color_weight(c,g.rgb)>0.65)
+            state=imageLoad(previous_phase,t);
+    }
+    // A constant additive edit has a varying output/input ratio. Use the
+    // same shadow scale as the lighting representation to avoid correcting it.
+    float scale=enabled(HYBRID_LIGHTING)?max(y,0.03125):y;
+    float gain=log2((luma(result)+max(scale-y,0.0)+kFloor)/(scale+kFloor));
+    if(pc.age==0u) {
+        if(abs(state.x-gain)>0.3) state.yzw=vec3(0);
+        state.x=gain;
+    } else if(state.x>-31 && pc.age<=3u) {
+        float reference=max(kFloor,exp2(state.x)*(scale+kFloor)-(scale-y));
+        float error=clamp(log2(reference/(luma(result)+kFloor)),-0.5,0.5);
+        float prior=state[pc.age];
+        float repeat=1-smoothstep(0.04,0.24,abs(error-prior));
+        float bias=sign(error)*min(abs(error),abs(prior));
+        if(error*prior>0)
+            result*=exp2(bias*repeat*dark*(1-smoothstep(1,5,length(mv)))*0.8);
+        state[pc.age]=error;
+    }
+    imageStore(next_phase,p,state);
+    return result;
+}
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if(any(greaterThanEqual(p,ivec2(pc.width,pc.height)))) return;
@@ -198,12 +279,17 @@ void main() {
     if(pc.mode==4u) {
         vec3 fresh=imageLoad(answer,p).rgb;
         vec3 gain=log2(max(fresh,vec3(kFloor)))-log2(max(src.rgb,vec3(kFloor)));
+        if(enabled(HYBRID_LIGHTING)) {
+            vec3 scale=max(src.rgb,vec3(0.03125));
+            gain=log2(max(vec3(1.0/65536.0),1+(fresh-src.rgb)/scale));
+        }
         imageStore(fresh_gain,p,vec4(finite3(gain)?clamp(gain,vec3(-16),vec3(16)):vec3(0),finite3(fresh)?1:0));return;
     }
     if(pc.mode==3u) {
         vec4 d=imageLoad(next_residual,p),t=imageLoad(next_tone,p);
         // Fine-detail trust does not modulate the low-frequency lighting field.
         vec3 outc=lit_color(src.rgb,t.rgb)+d.rgb*smoothstep(0.1,0.9,d.a);
+        if(enabled(PHASE_CORRECTION)) outc=correct_phase(p,src.rgb,outc);
         if(pc.round_u8!=0u) outc=round(clamp(outc,0,1)*255)/255;
         if(pc.visualize!=0u) outc=mix(vec3(1,0,0),vec3(0,1,0),min(d.a,t.a));
         imageStore(answer,p,vec4(finite3(outc)?outc:src.rgb,src.a));return;

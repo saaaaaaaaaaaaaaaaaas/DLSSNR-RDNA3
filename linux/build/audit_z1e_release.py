@@ -32,17 +32,17 @@ CONSUMERS = ('reshade/dlssnr_amd.addon64', 'int4/reshade/dlssnr_amd.addon64',
 
 def check_residual_shader(data, name):
     words = struct.unpack('<' + 'I' * (len(data) // 4), data)
-    bindings, samples, i = set(), False, 5
+    bindings, offsets, i = set(), set(), 5
     while i < len(words):
         n, op = words[i] >> 16, words[i] & 0xffff
         if not n or i + n > len(words):
             raise ValueError('malformed residual shader: ' + name)
         if op == 71 and n == 4 and words[i + 2] == 33:
             bindings.add(words[i + 3])
-        if op == 72 and n == 5 and words[i + 3] == 35 and words[i + 4] == 56:
-            samples = True
+        if op == 72 and n == 5 and words[i + 3] == 35:
+            offsets.add(words[i + 4])
         i += n
-    if bindings != set(range(19)) or not samples:
+    if bindings != set(range(21)) or not {60, 64} <= offsets or 56 in offsets:
         raise ValueError('residual lighting ABI mismatch: ' + name)
 
 
@@ -76,7 +76,7 @@ def check_temporal_extension(data, name, count, last_offset):
         i += n
     if bindings != set(range(count)) or last_offset not in offsets:
         raise ValueError('temporal pair/flow ABI mismatch: ' + name)
-    if count == 27 and (64 not in offsets or 56 in offsets):
+    if count == 29 and (80 not in offsets or 76 in offsets or 56 in offsets):
         raise ValueError('pair shader must be rejected by the original host: ' + name)
 
 
@@ -134,7 +134,7 @@ def main():
             if name.endswith('/runtime/runtime_seamless.spv'):
                 check_residual_shader(data, name)
             if name.endswith('/runtime/runtime_seamless_pair.spv'):
-                check_temporal_extension(data, name, 27, 76)
+                check_temporal_extension(data, name, 29, 96)
             if name.endswith('/runtime/runtime_flow_lite.spv'):
                 check_temporal_extension(data, name, 6, 44)
             if name.endswith('/renodx/renodx_il_mv.spv'):
@@ -189,6 +189,9 @@ def main():
         if (config.getint('Temporal', 'HistoryFrames') != 2 or config.getboolean('Temporal', 'OpticalFlowLite') or
                 config.getint('Temporal', 'OpticalFlowResolution') != 50):
             raise ValueError('incorrect two-history/flow defaults: ' + name)
+        for key in ('AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'BlendHistories'):
+            if config.getboolean('Temporal', key):
+                raise ValueError('shadow experiment enabled by default: ' + key)
         if config.getboolean('RenoDX', 'NRDittoRelight'):
             raise ValueError('Ditto Lighting must default off: ' + name)
         for key, default in (('NRReconstructionLight', 1.25), ('NRReconstructionDetail', 1.25), ('NRDittoSharpness', 1.0)):
@@ -247,10 +250,10 @@ def main():
         'target': 'RDNA3 / ROG Ally Z1 Extreme / Linux-Proton x86_64',
         'profile': 'z1-extreme-turbo', 'model_free': True, 'files': len(hashes),
         'spirv_val_passed': len(shader_names), 'runtime_consumer_sha256': binaries,
-        'residual_lighting_abi': {'descriptors': 19, 'push_bytes': 60,
+        'residual_lighting_abi': {'descriptors': 21, 'push_bytes': 68,
                                   'shader_sha256': hashes[next(iter(residual_names))],
                                   'matching_network_folders': len(residual_names)},
-        'temporal_pair_abi': {'descriptors': 27, 'push_bytes': 80, 'history_frames': 2},
+        'temporal_pair_abi': {'descriptors': 29, 'push_bytes': 100, 'history_frames': 2},
         'optical_flow_lite_abi': {'descriptors': 6, 'push_bytes': 48, 'default_enabled': False, 'default_resolution_percent': 50},
         'wide_variants_match_gpu_qualification': True,
         'file_sha256': hashes, 'file_bytes': sizes,

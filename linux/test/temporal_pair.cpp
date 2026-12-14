@@ -68,6 +68,71 @@ struct PairTest : Test {
                flat?0:std::sqrt(before/count),flat?0:std::sqrt(after/count),detail_after/std::max(detail_before,1e-12));
         if(!flat) assert(accepted>count/4&&after<before*.65);
     }
+    void shadows(const char* shaders) {
+        const unsigned center=(H/2)*W+W/2;
+        // Deliberately exercise the one-code rejection threshold, then a
+        // genuine depth change at the same color. Keep the two cases separate.
+        auto run=[&](unsigned flags,unsigned interval,int histories,const std::string& kind) {
+            nr::SeamlessHistory h;
+            h.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,(flags&4)!=0);
+            std::fill(mv.begin(),mv.end(),0);
+            std::fill(z.begin(),z.end(),.7f);
+            float error=0;
+            for(unsigned f=0;f<4*interval;f++) {
+                const unsigned age=f%interval;
+                const bool full=!age;
+                for(unsigned i=0;i<W*H;i++) {
+                    for(unsigned k=0;k<3;k++) {
+                        float v=4.f/255;
+                        if(age&&kind=="noise"&&k==0) v+=1.f/255;
+                        if(age&&kind=="add") v*=1.5f;
+                        src[i*4+k]=v;
+                    }
+                    src[i*4+3]=.375f;
+                    if(kind=="depth") z[i]=age?.2f:.7f;
+                    if(kind=="fill") {
+                        int dx=int(i%W)-int(W/2),dy=int(i/W)-int(H/2);
+                        z[i]=(std::abs(dx)>2||std::abs(dy)>2)?.2f:.7f;
+                        mv[i*2]=(age&&i==center)?std::nanf(""):0;
+                    }
+                }
+                ctx.upload(shown,src.data(),src.size()*4);ctx.upload(motion,mv.data(),mv.size()*4);ctx.upload(depth,z.data(),z.size()*4);
+                if(full) {
+                    auto fresh=src;
+                    for(unsigned i=0;i<W*H;i++)for(unsigned k=0;k<3;k++)fresh[i*4+k]+=.004f;
+                    ctx.upload(answer,fresh.data(),fresh.size()*4);
+                }
+                auto p=push(h);p.options=flags;p.age=age;
+                ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);});
+                if(kind=="phase"&&age) {
+                    // Repeat a known dark output bias separately on each skip phase.
+                    std::vector<_Float16> residual(W*H*4);
+                    for(unsigned i=0;i<W*H;i++) {
+                        for(unsigned k=0;k<3;k++) residual[i*4+k]=_Float16(-.001f*age);
+                        residual[i*4+3]=1;
+                    }
+                    ctx.upload(h.projected,residual.data(),residual.size()*2);
+                }
+                ctx.one_shot([&](VkCommandBuffer c){h.finish(c,p,full);});
+                ctx.download(answer,out.data(),out.size()*4);
+                for(unsigned i=0;i<out.size();i++) {assert(std::isfinite(out[i]));if(i%4==3)assert(out[i]==.375f);}
+                if(age&&f>=interval*3) {
+                    const float expected=src[center*4+1]+(kind=="depth"?0.f:.004f);
+                    error+=std::abs(out[center*4+1]-expected);
+                }
+            }
+            return error/(interval-1);
+        };
+        for(unsigned n:{2u,3u,4u}) {
+            for(auto [kind,flag]:{std::pair{"noise",1u},{"add",2u},{"phase",4u},{"fill",8u}}) {
+                float before=run(0,n,1,kind),after=run(flag,n,1,kind);
+                printf("SHADOW %s N=%u absolute green error before=%g after=%g\n",kind,n,before,after);fflush(stdout);
+                assert(after<before*.55f);
+            }
+            assert(run(31,n,2,"depth")<1e-6);
+            assert(run(31,n,2,"noise")<.0001);
+        }
+    }
     void older(const char* shaders) {
         nr::SeamlessHistory h;h.create(ctx,shaders,shown,answer,motion,depth,2,false);
         // Seed two valid frames with known residuals. Current -> t-1 = -3,
@@ -86,6 +151,11 @@ struct PairTest : Test {
         for(unsigned y=8;y<H-8;y++)for(unsigned x=8;x<W-8;x++) {
             const unsigned i=4*(y*W+x);assert(std::abs(float(r[i])-(x-4)*.001f)<.0002f);assert(float(r[i+3])>.8f);
         }
+        // With two trusted but different detail samples, blend within their range.
+        for(unsigned i=3;i<r.size();i+=4) {r[i-3]=.04f;r[i]=1;}
+        ctx.upload(h.residual[h.current],r.data(),r.size()*2);p.options=16;
+        ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);});ctx.download(h.projected,r.data(),r.size()*2);
+        float mixed=float(r[4*(W*40+64)]);assert(mixed>.041f&&mixed<.06f);
         // A cut must invalidate both histories, even though their data remains.
         p.valid=0;ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);h.finish(c,p,false);});
         ctx.download(h.projected,r.data(),r.size()*2);for(auto v:r)assert(v==0);
@@ -99,6 +169,6 @@ struct PairTest : Test {
 };
 int main(int argc,char** argv) try {
     if(argc!=2){puts("usage: temporal-pair <runtime shaders>");return 2;}
-    PairTest t;t.older(argv[1]);for(int r:{25,50,100})for(bool flat:{false,true})t.flow(argv[1],r,flat);
+    PairTest t;t.shadows(argv[1]);t.older(argv[1]);for(int r:{25,50,100})for(bool flat:{false,true})t.flow(argv[1],r,flat);
     puts("Temporal pair / Optical Flow Lite checks passed");return 0;
 } catch(const std::exception& e){fprintf(stderr,"%s\n",e.what());return 1;}

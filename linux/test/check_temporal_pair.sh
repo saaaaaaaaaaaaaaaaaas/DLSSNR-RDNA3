@@ -18,3 +18,4 @@ for histories in 1 2; do
     TEMPORAL_TEST_HISTORIES=$histories "$out/residual_stability" "$out/runtime" "$out/stability-$histories"
 done
 TEMPORAL_TEST_HISTORIES=2 TEMPORAL_TEST_FLOW=1 "$out/residual_stability" "$out/runtime" "$out/stability-flow"
+TEMPORAL_TEST_SHADOWS=1 TEMPORAL_TEST_HISTORIES=2 TEMPORAL_TEST_FLOW=1 "$out/residual_stability" "$out/runtime" "$out/stability-shadows"

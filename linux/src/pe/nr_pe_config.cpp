@@ -76,6 +76,11 @@ void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::st
         else if(key=="holefill") t.hole_fill=*b;
         else if(key=="confidence") t.confidence=*b;
         else if(key=="gputiming") t.gpu_timing=*b;
+        else if(key=="adaptivechroma") t.adaptive_chroma=*b;
+        else if(key=="hybridlighting") t.hybrid_lighting=*b;
+        else if(key=="phasecorrection") t.phase_correction=*b;
+        else if(key=="adaptivefill") t.adaptive_fill=*b;
+        else if(key=="blendhistories") t.blend_histories=*b;
         else if(key=="opticalflowlite") t.optical_flow_lite=*b;
     }
 }
@@ -2014,12 +2019,19 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "Confidence = %d\n"
         "; Confidence debug view: green detail, red rejected/filled history.\n"
         "GpuTiming = %d\n"
+        "; Shadow experiments. AdaptiveFill requires HoleFill. BlendHistories requires two histories.\n"
+        "AdaptiveChroma = %d\n"
+        "HybridLighting = %d\n"
+        "PhaseCorrection = %d\n"
+        "AdaptiveFill = %d\n"
+        "BlendHistories = %d\n"
         "HistoryFrames = %d\n"
         "; 1: original reconstruction; 2: analyze t-1 and t-2 using composed engine motion.\n"
         "OpticalFlowLite = %d\n"
         "OpticalFlowResolution = %d\n"
         "; Local fine-detail motion correction. Resolution: 25, 50 or 100 percent of NR input.\n",
         int(t.enabled),t.interval,double(t.depth),double(t.color),int(t.hole_fill),int(t.confidence),int(t.gpu_timing),
+        int(t.adaptive_chroma),int(t.hybrid_lighting),int(t.phase_correction),int(t.adaptive_fill),int(t.blend_histories),
         t.history_frames,int(t.optical_flow_lite),t.optical_flow_resolution);
 }
 

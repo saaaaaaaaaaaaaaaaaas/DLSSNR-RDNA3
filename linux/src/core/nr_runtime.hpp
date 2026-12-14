@@ -26,6 +26,11 @@ struct TemporalSettings {
     bool hole_fill = true;
     bool confidence = false;
     bool gpu_timing = true;
+    bool adaptive_chroma = false;
+    bool hybrid_lighting = false;
+    bool phase_correction = false;
+    bool adaptive_fill = false;
+    bool blend_histories = false;
     int history_frames = 2;
     bool optical_flow_lite = false;
     int optical_flow_resolution = 50; // percent of the NR input width/height

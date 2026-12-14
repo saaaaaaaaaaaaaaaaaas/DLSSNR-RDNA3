@@ -19,14 +19,14 @@ def main():
             ap.error('all network variants must already use the Turbo profile')
     source = package / NETWORKS[0] / 'runtime'
     check_residual_shader((source / 'runtime_seamless.spv').read_bytes(), str(source))
-    for module, count, offset in (('runtime_seamless_pair.spv', 27, 76), ('runtime_flow_lite.spv', 6, 44)):
+    for module, count, offset in (('runtime_seamless_pair.spv', 29, 96), ('runtime_flow_lite.spv', 6, 44)):
         check_temporal_extension((source / module).read_bytes(), str(source / module), count, offset)
     # The runtime normally resolves adapters from the base network. Also ship
     # identical adapters with every variant, so partial shader updates cannot
     # leave a stale residual ABI in a variant folder.
     for directory in NETWORKS[1:]:
         shutil.copytree(source, package / directory / 'runtime', dirs_exist_ok=True)
-    for name in ('RESIDUAL-STABILITY.md', 'RESIDUAL-STABILITY-VALIDATION.json',
+    for name in ('TEMPORAL-SHADOWS.md', 'RESIDUAL-STABILITY.md', 'RESIDUAL-STABILITY-VALIDATION.json',
                  'SILVER-WIDE-BOUNDED.md', 'SILVER-WIDE-BOUNDED.json',
                  'TEMPORAL-PAIR-FLOW.md', 'TEMPORAL-PAIR-FLOW-VALIDATION.json'):
         shutil.copy2(ROOT / 'docs' / name, package / name)

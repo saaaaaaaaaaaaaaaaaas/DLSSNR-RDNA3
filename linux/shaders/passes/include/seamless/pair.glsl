@@ -66,7 +66,36 @@ void reproject(ivec2 p) {
         if(refined.detail.a>=latest.detail.a*0.9) latest.detail=refined.detail;
         else fineq=q;
     }
-    if(pc.older_valid!=0u) {
+    if(pc.older_valid!=0u && enabled(BLEND_HISTORIES)) {
+        vec2 q2;
+        bool valid=older_coordinate(q,c,d,q2);
+        Projection older;
+        if(valid) {
+            older=gather_history(older_residual,older_guide,older_tone,older_target,older_statistics,q2,c,d);
+            // Strong disagreement can indicate moving lighting on static geometry.
+            float a=latest.tone.a,b=older.tone.a*0.8;
+            float agree=1-smoothstep(0.08,0.4,length(latest.target.rgb-older.target.rgb));
+            float w=b/(b+2*a+1e-5)*mix(1.0,agree,smoothstep(0.0,0.25,a));
+            if(b>0.05) {
+                latest.tone.rgb=mix(latest.tone.rgb,older.tone.rgb,w);
+                latest.target=mix(latest.target,older.target,w);
+                if(a<0.05) latest.stats=older.stats;
+                latest.tone.a=max(a,b*w);
+            }
+        }
+        if(any(notEqual(fineq,q))) {
+            valid=older_coordinate(fineq,c,d,q2);
+            if(valid) older=gather_history(older_residual,older_guide,older_tone,older_target,older_statistics,q2,c,d);
+        }
+        if(valid) {
+            float a=latest.detail.a,b=older.detail.a*0.85;
+            float delta=length(latest.detail.rgb-older.detail.rgb)/(luma(c)+0.025);
+            float agree=1-smoothstep(0.1,0.5,delta);
+            float w=b/(b+2*a+1e-5)*mix(1.0,agree,smoothstep(0.0,0.35,a));
+            latest.detail.rgb=mix(latest.detail.rgb,older.detail.rgb,w);
+            latest.detail.a=max(a,b*w);
+        }
+    } else if(pc.older_valid!=0u) {
         vec2 q2;
         if(latest.detail.a<0.6&&older_coordinate(fineq,c,d,q2)) {
             Projection older=gather_history(older_residual,older_guide,older_tone,older_target,older_statistics,q2,c,d);

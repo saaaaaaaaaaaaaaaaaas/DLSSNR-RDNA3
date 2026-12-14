@@ -25,7 +25,8 @@ struct ResidualTest : Test {
 #ifdef TEMPORAL_LEGACY_HOST
         history.create(ctx,shaders,shown,answer,motion,depth);
 #else
-        history.create(ctx,shaders,shown,answer,motion,depth,histories,flow,resolution);
+        const bool shadows=std::getenv("TEMPORAL_TEST_SHADOWS")!=nullptr;
+        history.create(ctx,shaders,shown,answer,motion,depth,histories,flow,resolution,shadows);
 #endif
         nr::TemporalCadence cadence;
         std::vector<float> input(W*H*4),fresh(input.size()),actual(input.size()),mv(W*H*2,0),z(W*H);
@@ -50,6 +51,9 @@ struct ResidualTest : Test {
             ctx.upload(shown,input.data(),input.size()*4);ctx.upload(motion,mv.data(),mv.size()*4);ctx.upload(depth,z.data(),z.size()*4);
             if(full) ctx.upload(answer,fresh.data(),fresh.size()*4);
             nr::SeamlessHistory::Push p{W,H,0,uint32_t(history.have&&!cut),1,1,.05f,.08f,1,0,1,0,0,cadence.phase};
+#ifndef TEMPORAL_LEGACY_HOST
+            p.age=f%interval;p.options=shadows?31u:0u;
+#endif
             ctx.one_shot([&](VkCommandBuffer cmd){history.project(cmd,p);history.finish(cmd,p,full);});
             ctx.download(answer,actual.data(),actual.size()*4);
             const auto* bytes=reinterpret_cast<const unsigned char*>(actual.data());

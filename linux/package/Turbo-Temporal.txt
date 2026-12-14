@@ -17,3 +17,11 @@ controls in the same NR Control section. One history + flow off is the baseline.
 Use the normal installer with your own DLL/models. No model is included.
 Motion results and remaining game/HDR/FG limitations are documented in
 RDNA3-SEAMLESS.md and RDNA3-SEAMLESS-VALIDATION.json.
+
+Shadow tests in Network > Seamless temporal NR (all off by default)
+AdaptiveChroma tolerates small near-black RGB fluctuations.
+HybridLighting uses additive edits near black.
+PhaseCorrection suppresses recurring differences between full and skipped output.
+AdaptiveFill prioritizes nearby lighting donors when HoleFill is enabled.
+BlendHistories mixes compatible samples when HistoryFrames is 2.
+Change one control at a time and allow several full passes for history warmup.
