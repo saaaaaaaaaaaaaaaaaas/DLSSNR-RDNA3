@@ -12,7 +12,7 @@ if len(sys.argv) != 3:
     raise SystemExit('usage: build_quality_update.py <assembled package> <output directory>')
 pkg, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
-path = out / 'Temporal-Quality-z1e.5-OptiScaler-update.zip'
+path = out / 'Temporal-Quality-z1e.6-OptiScaler-update.zip'
 files = {}
 
 
@@ -42,7 +42,7 @@ for profile in sorted((pkg / 'profiles').glob('*.ini')):
     add('profiles/' + profile.name, profile)
 if 'profiles/baseline.ini' not in files:
     raise ValueError('missing comparison profiles')
-files['README.txt']=b'''Temporal Quality quality1 for existing RDNA3 v0.1.1-z1e.5 or shadow1 OptiScaler installs on Proton x64.
+files['README.txt']=b'''Temporal Quality v0.1.1-z1e.6 for existing RDNA3 v0.1.1-z1e.5 or shadow1 OptiScaler installs on Proton x64.
 
 Close the game. Back up OptiScaler/plugins/dlssnr-amd.asi, dlssnr-amd and
 dlssnr-amd.ini. Merge the contents of game/ into the folder with the game EXE.
