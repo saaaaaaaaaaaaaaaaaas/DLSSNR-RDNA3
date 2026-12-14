@@ -3,7 +3,7 @@ name: RDNA3 Z1 Extreme package
 
 on:
   push:
-    branches: [rdna3-z1-extreme]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
