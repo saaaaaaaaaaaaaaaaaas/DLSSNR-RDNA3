@@ -1,0 +1,32 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Follow backward motion to the last full inference. Skips store displacement
+// in pixels and path confidence only. The final step samples network RGB once.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D shown;
+layout(binding=1) uniform sampler2D depth;
+layout(binding=2,rg32f) uniform readonly image2D motion;
+layout(binding=3,rg32f) uniform readonly image2D refined;
+layout(binding=4) uniform sampler2D previous_guide;
+layout(binding=5,rgba32f) uniform readonly image2D path;
+layout(binding=6,rgba32f) uniform writeonly image2D result;
+layout(binding=7) uniform sampler2D network_anchor;
+layout(push_constant) uniform Push {
+    uint width,height,full,first;
+    float scale_x,scale_y,depth_tolerance,color_tolerance;
+    uint has_depth,reversed_z,refine,options;
+} pc;
+
+#include "include/seamless/network_path.glsl"
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy), size=ivec2(pc.width,pc.height);
+    if(any(greaterThanEqual(p,size))) return;
+    vec2 uv=(vec2(p)+0.5)/vec2(size);
+    float d=pc.has_depth!=0u?textureLod(depth,uv,0).r:0;
+    ivec2 at=network_motion_pixel(p,d);
+    uv=(vec2(at)+0.5)/vec2(size);
+    vec2 mv=pc.refine!=0u?imageLoad(refined,at).xy:
+        imageLoad(motion,ivec2(uv*imageSize(motion))).xy*vec2(pc.scale_x,pc.scale_y)*size;
+    vec3 c=texelFetch(shown,p,0).rgb;
+    imageStore(result,p,network_path(p,mv,c,d,pc.first!=0u,pc.full));
+}

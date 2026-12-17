@@ -56,4 +56,4 @@ bash linux/build/build_z1e_release.sh
 
 See [Z1 Extreme release instructions](docs/RDNA3-Z1E-RELEASE.md).
 
-Temporal reconstruction now includes twelve independent experimental controls and six comparison profiles. Open NR Control with End, then Network > Seamless temporal NR. New experiments default off. See [temporal quality controls](docs/TEMPORAL-QUALITY.md) and [shadow controls](docs/TEMPORAL-SHADOWS.md) for behavior, measured costs and validation limits.
+[Temporal NR history fix](docs/Z1E-011-7-RELEASE.md) restores Pre and Post history across skipped frames. Open NR Control with End and go to Network > Seamless temporal NR. The fix is on by default.

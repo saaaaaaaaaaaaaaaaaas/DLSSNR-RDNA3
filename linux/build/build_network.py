@@ -278,12 +278,19 @@ def main():
             (out / 'block-routes.txt').write_text('\n'.join(lines) + '\n')
         (out / 'runtime').rmdir()
     else:
-        runtime = [k for k in RUNTIME if not k.startswith('runtime_reuse_')] + ['runtime_seamless', 'runtime_seamless_pair', 'runtime_flow_lite'] if a.arch == 'rdna3' else RUNTIME
+        runtime = [k for k in RUNTIME if not k.startswith('runtime_reuse_')] + ['runtime_seamless', 'runtime_seamless_pair', 'runtime_flow_lite', 'runtime_network_history'] if a.arch == 'rdna3' else RUNTIME
+        if a.arch == 'rdna3':
+            glslang(a.arch, R / 'linux/shaders/passes/runtime_seamless.comp',
+                    ['NR_TEMPORAL_PAIR=1', 'NR_FUSED_HISTORY=1'], out / 'runtime/runtime_seamless_fused.spv')
+            glslang(a.arch, R / 'linux/shaders/passes/runtime_network_history.comp', ['NR_NETWORK_FAST=1'],
+                    out / 'runtime/runtime_network_history_fast.spv')
         for k in runtime:
             source = 'runtime_seamless' if k == 'runtime_seamless_pair' else k
             defines = ['NR_TEMPORAL_PAIR=1'] if k == 'runtime_seamless_pair' else []
             glslang(a.arch, R / 'linux/shaders/passes' / f'{source}.comp', defines, out / 'runtime' / f'{k}.spv')
     run_queued()
+    if a.arch == 'rdna3':
+        (out / 'temporal' / 'network-history-v1.txt').write_text('2: projected RGB + confidence\n')
     print(f'{out}: {len(pipelines) + len(grade["pipelines"])} network pipelines, '
           f'{len(table["variants"]) + len(grade["variants"]) + len(MOTION)} temporal, '
           f'{0 if overlay else len(runtime)} runtime')

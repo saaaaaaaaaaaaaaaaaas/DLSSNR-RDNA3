@@ -3,6 +3,8 @@
 #include "nrvk.hpp"
 #include <filesystem>
 #include <array>
+#include <map>
+#include <tuple>
 #include <cstring>
 
 namespace nr {
@@ -19,6 +21,33 @@ struct SeamlessHistory {
     nrvk::Context::Image phases[3]{};
     nrvk::Context::Image quality[3]{},refined_motion{};
     static constexpr uint32_t refine=256, global=1024, multiscale=2048;
+    static constexpr uint32_t native_filter=1u<<15, native_depth=1u<<16, native_motion=1u<<17, capture_depth=1u<<18;
+    static constexpr uint32_t network=4096, fast=8192, fused=16384;
+    nrvk::Kernel combined[3];
+    VkSampler linear{};
+    // Immutable sets per guide bank and native history slot pair.
+    struct Bindings { nrvk::Kernel project, pre, post; };
+    std::map<std::tuple<uint32_t,uint32_t,uint32_t>,Bindings> bindings;
+    void clear_bindings(std::vector<VkDescriptorPool>* retired=nullptr) {
+        for(auto& item:bindings) {
+            auto& b=item.second;
+            for(auto* k:{&b.project,&b.pre,&b.post}) if(k->pool) {
+                if(retired) retired->push_back(k->pool);
+                else k->destroy();
+            }
+        }
+        bindings.clear();
+    }
+    nrvk::Context::Image anchor{}, paths[2]{};
+    nrvk::Kernel transport[3][2];
+    bool anchored=false;
+    uint32_t links=0;
+    struct NetworkPush {
+        uint32_t width,height,full,first;
+        float sx,sy,depth,color;
+        uint32_t has_depth,reversed_z,refine_motion,options;
+    };
+    static_assert(sizeof(NetworkPush)==48);
     uint32_t allocations{};
     bool track_phases=false;
     uint32_t options{}, interval{}, current{};
@@ -49,7 +78,7 @@ struct SeamlessHistory {
     static_assert(sizeof(PairPush)==104&&offsetof(PairPush,samples)==80);
     static_assert(sizeof(FlowPush)==48&&offsetof(FlowPush,abi)==44);
     bool matches(int histories,bool flow,int resolution,bool phase=false,uint32_t flags=0) const {
-        return allocations==(flags&(refine|global|multiscale))&&track_phases==phase&&banks==(histories>=2?3u:2u)&&flow_enabled==flow&&
+        return allocations==(flags&(refine|global|multiscale|network|fast|fused))&&track_phases==phase&&banks==(histories>=2?3u:2u)&&flow_enabled==flow&&
                (!flow||flow_divisor==uint32_t(resolution<=25?4:resolution<=50?2:1));
     }
     static void check_extension(const std::filesystem::path& path,uint32_t binding,uint32_t offset) {
@@ -79,7 +108,7 @@ struct SeamlessHistory {
                 nrvk::Context::Image& shown, nrvk::Context::Image& answer,
                 nrvk::Context::Image& motion, nrvk::Context::Image& depth,
                 int histories=1,bool flow=false,int resolution=50,bool phase=false,uint32_t flags=0) {
-        allocations=flags&(refine|global|multiscale);
+        allocations=flags&(refine|global|multiscale|network|fast|fused);
         track_phases=phase;
         check_shader(shaders/"runtime_seamless.spv");
         banks=histories>=2?3:2;flow_enabled=flow;pair=banks==3||flow;
@@ -100,6 +129,27 @@ struct SeamlessHistory {
             c.transition(refined_motion,VK_IMAGE_LAYOUT_GENERAL);
             // Pack half-resolution planes two per row. The quarter bands use
             // the upper left of their own planes, with no cross-plane filtering.
+            if(flags&fast) {
+                if(banks!=3) throw std::logic_error("Fast history requires three guide banks");
+                check_extension(shaders/"runtime_network_history_fast.spv",7,40);
+                if(flags&fused) {
+                    check_extension(shaders/"runtime_seamless_fused.spv",33,96);
+                    si.magFilter=si.minFilter=VK_FILTER_LINEAR;
+                    NRVK_CHECK(vkCreateSampler(c.device,&si,nullptr,&linear));
+                }
+            } else if(flags&network) {
+                check_extension(shaders/"runtime_network_history.spv",7,40);
+                anchor=c.image(shown.w,shown.h,VK_FORMAT_R32G32B32A32_SFLOAT,true,false);
+                vkDestroySampler(c.device,anchor.sampler,nullptr);
+                anchor.sampler=VK_NULL_HANDLE;
+                si.magFilter=si.minFilter=VK_FILTER_LINEAR;
+                NRVK_CHECK(vkCreateSampler(c.device,&si,nullptr,&anchor.sampler));
+                c.transition(anchor,VK_IMAGE_LAYOUT_GENERAL);
+                for(auto& im:paths) {
+                    im=c.image(shown.w,shown.h,VK_FORMAT_R32G32B32A32_SFLOAT,true,false);
+                    c.transition(im,VK_IMAGE_LAYOUT_GENERAL);
+                }
+            }
             const uint32_t planes=(flags&global?5:0)+(flags&multiscale?4:0);
             for(uint32_t k=0;k<banks;++k) {
                 quality[k]=c.image(planes?2*((shown.w+1)/2):1,planes?((planes+1)/2)*((shown.h+1)/2):1,
@@ -130,7 +180,9 @@ struct SeamlessHistory {
             projected=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,false);
             c.transition(projected,VK_IMAGE_LAYOUT_GENERAL);
             for(auto* field : {&projected_tone,&projected_target,&projected_statistics,&fresh_gain}) {
-                *field=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,false);
+                const bool sampled=field==&fresh_gain && (flags&fused);
+                *field=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,sampled,false);
+                if(sampled) {vkDestroySampler(c.device,field->sampler,nullptr);field->sampler=VK_NULL_HANDLE;}
                 c.transition(*field,VK_IMAGE_LAYOUT_GENERAL);
             }
             if(pair) {
@@ -155,6 +207,24 @@ struct SeamlessHistory {
                 }
                 images.insert(images.end(),{&phases[k],&phases[next],&quality[k],&quality[next],&refined_motion});
                 reproject[k].create(c,path,{},pair?sizeof(PairPush):sizeof(Push),images);
+                if(flags&fused) {
+                    auto source=answer;source.sampler=linear;
+                    images.insert(images.end(),{&guide[older],&source});
+                    combined[k].create(c,(shaders/"runtime_seamless_fused.spv").string(),{},sizeof(PairPush),images);
+                }
+                // After reproject(), older has no more readers. At the next
+                // evaluation older becomes next, read here before finish()
+                // replaces next with the new colour/depth guide. The two
+                // live guides and the carried path never alias.
+                if(flags&fast) {
+                    transport[k][0].create(c,(shaders/"runtime_network_history_fast.spv").string(),{},sizeof(NetworkPush),
+                        {&shown,&depth,&motion,&refined_motion,&gs,&guide[next],&guide[older],&rs});
+                } else if(flags&network) for(unsigned j=0;j<2;++j) {
+                    auto src=paths[j],dst=paths[j^1];
+                    src.sampler=dst.sampler=VK_NULL_HANDLE;
+                    transport[k][j].create(c,(shaders/"runtime_network_history.spv").string(),{},sizeof(NetworkPush),
+                        {&shown,&depth,&motion,&refined_motion,&gs,&src,&dst,&anchor});
+                }
                 if(flow) flow_kernel[k].create(c,(shaders/"runtime_flow_lite.spv").string(),{},sizeof(FlowPush),
                                               {&shown,&gs,&motion,&depth,&flow_features,&flow_field});
             }
@@ -175,7 +245,7 @@ struct SeamlessHistory {
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
         if(pair) {
-            PairPush pp{};std::memcpy(&pp,&p,56);pp.samples=p.samples;pp.options=p.options;
+            PairPush pp{};std::memcpy(&pp,&p,56);pp.samples=p.samples;pp.options=p.options;pp.padding=p.padding;
             pp.older_valid=banks==3&&p.valid&&valid_frames>=2;pp.flow_enabled=flow_enabled;pp.flow_divisor=flow_divisor;
             vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pp),&pp);
         } else vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Push),&p);
@@ -200,20 +270,72 @@ struct SeamlessHistory {
             }
         }
         if(p.options&refine) {p.mode=7;dispatch(cmd,reproject[current],p);}
-        p.samples=p.valid?history_samples:0;p.mode=0;dispatch(cmd,reproject[current],p);
+        p.samples=p.valid?history_samples:0;p.mode=0;dispatch(cmd,p.padding && p.reserved?combined[current]:reproject[current],p);
+    }
+    // On a full frame the normal path copies the projection back to the
+    // native read slot. Fast sets read the recycled guide directly. Stage
+    // FP16 in the idle answer image to preserve FP32 texture filtering.
+    void project_network(VkCommandBuffer cmd,const Push& p,bool full,nrvk::Context::Image& history,
+                         Bindings* bound,nrvk::Context::Image& scratch) {
+        auto transfer=[&](const auto& src,const auto& dst) {
+            auto sync=[&](VkPipelineStageFlags from,VkAccessFlags a,VkPipelineStageFlags to,VkAccessFlags b) {
+                VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                m.srcAccessMask=a;m.dstAccessMask=b;
+                vkCmdPipelineBarrier(cmd,from,to,0,1,&m,0,nullptr,0,nullptr);
+            };
+            constexpr auto rw=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+            const auto stage=nrvk::compute_only_recording()?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:VK_PIPELINE_STAGE_TRANSFER_BIT;
+            const auto tx=nrvk::compute_only_recording()?VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT:
+                                                        VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT;
+            sync(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,rw,stage,tx);
+            VkImageBlit region{};
+            region.srcSubresource=region.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+            region.srcOffsets[1]=region.dstOffsets[1]={int32_t(p.width),int32_t(p.height),1};
+            if(!nrvk::blit(ctx->physical,ctx->device,cmd,src.handle,src.format,VK_IMAGE_LAYOUT_GENERAL,
+                       dst.handle,dst.format,VK_IMAGE_LAYOUT_GENERAL,1,&region,VK_FILTER_NEAREST))
+                throw std::runtime_error("NetworkHistory image transfer failed");
+            sync(stage,tx,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,rw);
+        };
+        if(full && !(allocations&fast)) transfer(history,anchor);
+        if(bound && history.format==VK_FORMAT_R16G16B16A16_SFLOAT) transfer(history,scratch);
+        if(p.padding) {
+            if(!full) ++links;
+            return;
+        }
+        unsigned j=links&1u;
+        const auto& k=bound?bound->project:transport[current][allocations&fast?0:j];
+        NetworkPush push{p.width,p.height,uint32_t(full),uint32_t(links==0),p.scale_x,p.scale_y,
+                         p.depth_tolerance,p.color_tolerance,p.has_depth,p.reversed_z,uint32_t(bool(p.options&refine)),p.options};
+        if(bound && history.format==VK_FORMAT_R16G16B16A16_SFLOAT) push.full=2;
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
+        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
+        vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
+        vkCmdDispatch(cmd,(p.width+7)/8,(p.height+7)/8,1);
+        barrier(cmd);
+        if(!full) ++links;
+        else if(!bound) transfer(paths[j^1],history);
     }
     void finish(VkCommandBuffer cmd,Push p,bool full) {
+        if(full) {anchored=bool(p.options&network);links=0;}
         p.samples=p.valid?history_samples:0;
         if(full) {p.mode=4;dispatch(cmd,reproject[current],p);} // fresh log-gain, computed once per model pixel
-        p.mode=full?1:2;dispatch(cmd,reproject[current],p);
+        const auto& update=(!full && p.padding)?combined[current]:reproject[current];
+        p.mode=full?1:2;dispatch(cmd,update,p);
         if(p.options&multiscale) {p.mode=6;dispatch(cmd,reproject[current],p);}
         if(p.options&(global|multiscale)) {p.mode=5;dispatch(cmd,reproject[current],p);}
-        p.mode=3;dispatch(cmd,reproject[current],p); // identical composition on both cadence phases
+        p.mode=3;dispatch(cmd,update,p); // identical composition on both cadence phases
         history_samples=p.valid?std::min(history_samples+1,3u):1u;
         current=(current+1)%banks;have=true;valid_frames=std::min(valid_frames+1,2u);
     }
     void release() {
         if(!ctx) return;
+        clear_bindings();
+        for(auto& k:combined) if(k.device) k.destroy();
+        if(linear) vkDestroySampler(ctx->device,linear,nullptr);
+        linear=VK_NULL_HANDLE;
+        for(auto& pair:transport) for(auto& k:pair) if(k.device) k.destroy();
+        for(auto& im:paths) ctx->destroy(im);
+        ctx->destroy(anchor);anchored=false;links=0;
         for(auto& k:reproject) if(k.device) k.destroy();
         for(auto& k:flow_kernel) if(k.device) k.destroy();
         ctx->destroy(refined_motion);

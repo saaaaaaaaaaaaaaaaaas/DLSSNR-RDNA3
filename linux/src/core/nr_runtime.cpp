@@ -435,6 +435,9 @@ struct Runtime::Impl {
         nrvk::Kernel* ks[] = {&mask_pre, &t.pre, &t.pre_pp[0], &t.pre_pp[1]};
         for (nrvk::Kernel* k : ks) k->retarget_buffer(stand.handle, made.handle, retired_pools);
         for (VkBuffer& b : t.pre_buffers) if (b == stand.handle) b = made.handle;
+#if NR_ARCH_RDNA3
+        for(auto& entry:seamless) entry.second->clear_bindings(&retired_pools);
+#endif
         retired_buffers.push_back(stand);
         s.noise_real = true;
         nr::logf("[nr] noise table made (%.1f MB): frames keep the network's seed 0", double(s.noise_bytes()) / 1e6);
@@ -466,7 +469,15 @@ struct Runtime::Impl {
                 nr::logf("[nr] input copy made (%ux%u): a frame not sampled in place", s.tex_in.w, s.tex_in.h);
             }
             if (want_surf0 && !s.surf0_real) {
-                rebind(s.surf0, s.real_surf0());
+                if(NR_ARCH_RDNA3 && reuse) {
+                    // Allow the idle answer image to stage FP16 history as
+                    // FP32 before the network starts writing the new answer.
+                    auto made=s.ctx.image(std::max(s.out_w,1u),std::max(s.out_h,1u),s.out0_format_,true,false);
+                    vkDestroySampler(s.ctx.device,made.sampler,nullptr);
+                    made.sampler=VK_NULL_HANDLE;
+                    s.ctx.transition(made,VK_IMAGE_LAYOUT_GENERAL);
+                    rebind(s.surf0,made);
+                } else rebind(s.surf0, s.real_surf0());
                 s.surf0_real = true;
                 nr::logf("[nr] answer image made (%ux%u): an answer not stored in place", s.surf0.w, s.surf0.h);
             }
@@ -486,6 +497,9 @@ struct Runtime::Impl {
         auto& t = temporal;
         auto& s = session;
         if (!t.enabled || !t.pingpong || t.hp || !t.h16_ok || t.h16 == t.h16_want) return false;
+#if NR_ARCH_RDNA3
+        for(auto& entry:seamless) entry.second->clear_bindings(&retired_pools);
+#endif
         drop_rotation();   // the images beyond the pair and their sets go; every feature starts afresh below
         const VkFormat fmt = t.h16_want ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R32G32B32A32_SFLOAT;
         nrvk::Context::Image old[2] = {t.history, t.history_b}, made[2];
@@ -589,6 +603,7 @@ struct Runtime::Impl {
     uint64_t reuse_feature{};       // the feature that owns the stored edit
     bool reuse_owned{};
 #if NR_ARCH_RDNA3
+    bool network_history_supported=false, fast_history_supported=false, fused_supported=false;
     std::filesystem::path seamless_shaders;
     std::shared_ptr<TemporalClock> seamless_clock;
     nrvk::Kernel seamless_pipeline, seamless_pair_pipeline, flow_lite_pipeline;
@@ -2016,6 +2031,14 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         if (int4) shaders = std::filesystem::canonical(i4root / "shaders" / "temporal");
 #endif
         require_variant_profile(shaders);
+#if NR_ARCH_RDNA3
+        impl_->network_history_supported=std::filesystem::exists(shaders/"network-history-v1.txt") &&
+            std::filesystem::exists(adapters/"runtime_network_history.spv");
+        impl_->fused_supported=std::filesystem::exists(adapters/"runtime_seamless_fused.spv");
+        impl_->fast_history_supported=std::filesystem::exists(adapters/"runtime_network_history_fast.spv");
+        if(config.reuse && !impl_->network_history_supported)
+            nr::logf("[nr] NetworkHistory unavailable: install matching temporal and runtime shaders");
+#endif
         const auto temporal_rel = shaders.lexically_relative(root);
         if (temporal_rel.empty() || *temporal_rel.begin() == "..")
             throw std::invalid_argument("temporal shaders must be inside NR root");
@@ -2767,6 +2790,9 @@ void Runtime::release_feature(uint64_t feature) {
         for (const auto& f : impl_->features) if (f.second.slot >= 0) ++owned;
         while (!t.extra.empty() && t.hist_count() > std::max(owned + 1u, 2u) &&
                !impl_->slot_taken(t.hist_count() - 1u, nullptr)) {
+#if NR_ARCH_RDNA3
+            for(auto& entry:impl_->seamless) entry.second->clear_bindings(&impl_->retired_pools);
+#endif
             const uint32_t last = t.hist_count() - 1u;
             for (auto v = t.vars.begin(); v != t.vars.end();) {
                 if (v->first.first != last && v->first.second != last) { ++v; continue; }
@@ -3110,27 +3136,30 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if (!impl_->reuse_owned) { impl_->reuse_owned = true; impl_->reuse_feature = temporal->feature; }
         else if (impl_->reuse_feature != temporal->feature) reuse_frame = false;
     }
-    bool reuse_skip = false;
+    bool reuse_skip = false, bridge=false;
 #if NR_ARCH_RDNA3
     // Each NR evaluation is one real frame of this feature. Present and FG
     // callbacks never enter here. Reset/camera movement do not change cadence.
     SeamlessHistory* seamless=nullptr;
+    SeamlessHistory::Bindings* fast_sets=nullptr;
     uint32_t reconstruction_phase=0;
     reuse_frame=impl_->reuse && temporal && c.reuse_every>=2 && c.apply_model && !mask;
     if(reuse_frame) {
         const auto& cfg=c.temporal;
-        const uint32_t options=uint32_t(cfg.adaptive_chroma) | (uint32_t(cfg.hybrid_lighting)<<1) |
-            (uint32_t(cfg.phase_correction)<<2) | (uint32_t(cfg.adaptive_fill)<<3) | (uint32_t(cfg.blend_histories)<<4) |
-            (uint32_t(cfg.temporal_detail)<<5) |
-            (uint32_t(cfg.reactive_mask)<<6) |
-            (uint32_t(cfg.variance_clipping)<<7) |
+        const bool network=cfg.network_history && impl_->network_history_supported && passes==1;
+        const bool fast=network && cfg.network_history_fast && cfg.history_frames>=2 && impl_->fast_history_supported;
+        const uint32_t options=(uint32_t(cfg.blend_histories)<<4) |
             (uint32_t(cfg.motion_refinement)<<8) |
-            (uint32_t(cfg.detail_recovery)<<9) |
-            (uint32_t(cfg.global_phase)<<10) |
-            (uint32_t(cfg.multi_scale)<<11);
+            (uint32_t(cfg.multi_scale)<<11) |
+            (network && cfg.native_history_filter ? SeamlessHistory::native_filter : 0u) |
+            (network && cfg.native_depth_selection ? SeamlessHistory::native_depth : 0u) |
+            (cfg.native_motion_sampling ? SeamlessHistory::native_motion : 0u) |
+            (cfg.force_depth_capture ? SeamlessHistory::capture_depth : 0u) |
+            (network ? SeamlessHistory::network : 0u) | (fast ? SeamlessHistory::fast : 0u) |
+            (fast && cfg.fused_history && impl_->fused_supported ? SeamlessHistory::fused : 0u);
 
         auto& state=impl_->seamless[temporal->feature];
-        if(state&&state->ctx&&!state->matches(c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,c.temporal.phase_correction,options)) {
+        if(state&&state->ctx&&!state->matches(c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,false,options)) {
             auto replacement=std::make_unique<SeamlessHistory>();replacement->cadence=state->cadence;
             impl_->retired_temporal.push_back({std::move(state),impl_->gpu_uses});state=std::move(replacement);
         }
@@ -3142,7 +3171,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         seamless->settings=settings;
         auto& cadence=impl_->seamless_clock?impl_->seamless_clock->features[temporal->feature]:seamless->cadence;
         // History encodings and per-phase statistics must not leak between A/B settings.
-        if(seamless->options!=options || ((cfg.phase_correction||cfg.global_phase)&&seamless->interval!=uint32_t(c.reuse_every)))
+        if(seamless->options!=options || (cfg.network_history&&seamless->interval!=uint32_t(c.reuse_every)))
             seamless->have=false;
         seamless->options=options;
         seamless->interval=c.reuse_every;
@@ -3362,7 +3391,14 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         Impl::InputDomain& previous = fs ? fs->input : impl_->input_single;
         const bool domain_changed = !(input == previous);
         const bool history_open = (fs ? fs->latch : t.latch) && !temporal->reset && !domain_changed;
-        gate = history_open && !reuse_after_skip;
+#if NR_ARCH_RDNA3
+        if(seamless && (seamless->options&SeamlessHistory::network)) {
+            if(!history_open || !seamless->have || t.hfresh || (!engine && fs && !fs->estimated_previous))
+                seamless->anchored=false;
+            bridge=seamless->anchored;
+        }
+#endif
+        gate = history_open && (!reuse_after_skip || bridge);
         flow_open = history_open;
         previous = input;
         // The pre block's noise seed, the DLL's rule: a counter in the pre node
@@ -3401,7 +3437,8 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             mv.dstOffsets[1] = {int32_t(t.lw[0]), int32_t(t.lh[0]), 1};
             nrvk::blit(s.ctx.physical, s.ctx.device, cmd, engine->motion.image, engine->motion.format,
                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.flow[0].handle, t.flow[0].format, VK_IMAGE_LAYOUT_GENERAL,
-                       1, &mv, VK_FILTER_LINEAR);
+                       1, &mv, NR_ARCH_RDNA3 && reuse_frame && c.temporal.native_motion_sampling
+                                  ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
             barrier(cmd, t.flow[0].handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
@@ -3529,7 +3566,8 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         // Controls::pre_history. A closed gate is what the original does without a history: the pre's history features
         // hold this frame's colour, the post blends nothing in (its arithmetic then the production one).
         const float post_strength = c.history_strength >= 0.f ? std::clamp(c.history_strength, 0.f, 1.f) : t.history_strength;
-        float params[12] = {gate && post_strength > 0.f ? 1.0f : 0.0f,
+        const float history_mode=bridge?2.f:1.f;
+        float params[12] = {gate && post_strength > 0.f ? history_mode : 0.0f,
                                   engine ? engine->motion_scale_x : 1.0f,
                                   engine ? engine->motion_scale_y : 1.0f,
                                   post_strength * impl_->post_blend_scale,
@@ -3549,7 +3587,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,2,b,0,nullptr);
         vkCmdUpdateBuffer(cmd,t.params.handle,0,sizeof params,params);
         const float post_gate = params[0];
-        params[0] = gate && c.pre_history ? 1.0f : 0.0f;
+        params[0] = gate && c.pre_history ? history_mode : 0.0f;
         vkCmdUpdateBuffer(cmd,t.pre_params.handle,0,sizeof params,params);
         params[0] = post_gate;
         for (int i = 0; i < 2; ++i) { b[i].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b[i].dstAccessMask=VK_ACCESS_SHADER_READ_BIT; }
@@ -3632,7 +3670,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         }
     }
     // EngineFrame::history: the caller's history for this run, into the image this recording reads.
-    if (engine && engine->history.image && fs && gate) {
+    if (engine && engine->history.image && fs && gate && !bridge) {
         nrvk::Context::Image& dst = t.hist(impl_->rotation() ? t.hread : t.hcur);
         auto& s = impl_->session;
         barrier(cmd, engine->history.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -3656,7 +3694,10 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
     if(seamless) {
         if(!seamless->ctx) {
             seamless->create(s.ctx,impl_->seamless_shaders,s.tex_in,s.surf0,t.flow[0],t.depth,
-                             c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,c.temporal.phase_correction,seamless->options);
+                             c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,false,seamless->options);
+            if(seamless->options&SeamlessHistory::fused) nr::logf("[nr] FusedHistory active");
+            if(seamless->options&SeamlessHistory::fast)
+                nr::logf("[nr] NetworkHistoryFast active: reusing FP32 guide banks");
             nr::logf("[nr] temporal: %d previous histories, Optical Flow Lite %s, flow resolution %d%% of NR input (%ux%u)",
                      c.temporal.history_frames,c.temporal.optical_flow_lite?"on":"off",c.temporal.optical_flow_resolution,
                      seamless->flow_field.w,seamless->flow_field.h);
@@ -3666,8 +3707,32 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             uint32_t(game_depth && !impl_->depth_unread),uint32_t(engine && engine->depth_inverted),
             uint32_t(c.temporal.hole_fill),uint32_t(c.temporal.confidence),uint32_t(impl_->round_u8),reconstruction_phase};
         seamless_push.options=seamless->options;
+        if (!seamless->have && (c.temporal.force_depth_capture || c.temporal.native_depth_selection))
+            nr::logf("[nr] Temporal depth available=%u selection=%u", seamless_push.has_depth,
+                     unsigned(seamless_push.has_depth && (seamless->options & SeamlessHistory::native_depth)));
         if(c.reconstruction_timestamp) c.reconstruction_timestamp(cmd,true);
-        seamless->project(cmd,seamless_push);
+        const bool fuse=bridge && gate && (seamless->options&SeamlessHistory::fused) && (reuse_skip || t.h16);
+        if(fuse) {
+            seamless_push.padding=seamless->links==0?1:2;
+            seamless_push.reserved=uint32_t(!reuse_skip);
+        }
+        if(!fuse) seamless->project(cmd,seamless_push);
+        if(bridge && gate && !reuse_skip && (seamless->options&SeamlessHistory::fast)) {
+            const unsigned k=seamless->current;
+            auto& b=seamless->bindings[{k,t.hread,t.hwrite}];
+            auto projected=fuse?seamless->fresh_gain:seamless->guide[(k+2)%3];
+            projected.sampler=seamless->sampler;
+            const auto& read=t.hist(t.hread);
+            auto source=t.h16?s.surf0:read;
+            source.sampler=read.sampler;
+            if(!fuse && !b.project.set) Impl::clone_kernel(seamless->transport[k][0],b.project,{{seamless->residual[k].view,source}});
+            if(!b.pre.set) Impl::clone_kernel(impl_->pre_for(t.hread,t.hwrite),b.pre,{{read.view,projected}});
+            if(!b.post.set) Impl::clone_kernel(impl_->post_for(t.hread,t.hwrite,t.h16),b.post,{{read.view,projected}});
+            fast_sets=&b;
+        }
+        if(bridge && gate) seamless->project_network(cmd,seamless_push,!reuse_skip,t.hist(t.hread),fast_sets,s.surf0);
+        else if(reuse_skip) seamless->anchored=false;
+        if(fuse) seamless->project(cmd,seamless_push);
     }
 #else
     if (reuse_frame) {
@@ -3741,6 +3806,10 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
                 if (sets) set = sets->post[0];
             }
             const void* push = step.push;
+#if NR_ARCH_RDNA3
+            if(fast_sets && step.k==t.original_pre) set=fast_sets->pre.set;
+            if(fast_sets && step.k==t.original_post) set=fast_sets->post.set;
+#endif
             // A Style in the post block's push (bits 28-29, set only when the grade pipelines exist): its grade
             // twin, over the set the plain one would bind.
             if (impl_->style_grade && step.k == impl_->graph_post) {
@@ -3834,7 +3903,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             t.hcur = t.hwrite;
             if (fs && impl_->rotation()) { impl_->slot_pairs[temporal->feature] = {t.hread, t.hwrite}; fs->slot = int(t.hwrite); }
         }
-        if (history_consumed) *history_consumed = gate;
+        if (history_consumed) *history_consumed = gate && !reuse_skip;
     }
     impl_->check_record(cmd);
     // Retired features, destroyed once enough recordings have gone by that the

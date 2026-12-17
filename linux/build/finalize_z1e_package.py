@@ -26,19 +26,16 @@ def main():
     # leave a stale residual ABI in a variant folder.
     for directory in NETWORKS[1:]:
         shutil.copytree(source, package / directory / 'runtime', dirs_exist_ok=True)
-    for name in ('TEMPORAL-QUALITY.md', 'TEMPORAL-SHADOWS.md', 'RESIDUAL-STABILITY.md', 'RESIDUAL-STABILITY-VALIDATION.json',
+    for name in ('Z1E-011-7-RELEASE.md', 'RESIDUAL-STABILITY.md', 'RESIDUAL-STABILITY-VALIDATION.json',
                  'SILVER-WIDE-BOUNDED.md', 'SILVER-WIDE-BOUNDED.json',
                  'TEMPORAL-PAIR-FLOW.md', 'TEMPORAL-PAIR-FLOW-VALIDATION.json'):
         shutil.copy2(ROOT / 'docs' / name, package / name)
     # Merge these fragments into [Temporal] only, preserving network settings.
     profiles = package / 'profiles'
     profiles.mkdir(exist_ok=True)
-    keys = ('AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'BlendHistories',
-            'TemporalDetail', 'ReactiveMask', 'VarianceClipping', 'MotionRefinement',
-            'DetailRecovery', 'GlobalPhase', 'MultiScale')
-    for name, mask in [('baseline', 0), ('shadows', 31), ('light', 607), ('balanced', 735),
-                       ('frame-only', 4064), ('all-on', 4095)]:
-        header = '[Temporal]\nEnabled = 1\nInterval = 2\nHistoryFrames = 2\nHoleFill = 1\nOpticalFlowLite = 0\nConfidence = 0\n'
+    keys = ['BlendHistories', 'MotionRefinement', 'MultiScale', 'NativeHistoryFilter', 'NativeMotionSampling', 'ForceDepthCapture', 'NativeDepthSelection']
+    for name, mask in [('baseline', 0), ('balanced', 5), ('balanced-motion', 7)]:
+        header = '[Temporal]\nEnabled = 1\nInterval = 2\nHistoryFrames = 2\nHoleFill = 1\nOpticalFlowLite = 0\nConfidence = 0\nNetworkHistory = 1\nNetworkHistoryFast = 1\nFusedHistory = 1\n'
         text = header + ''.join(f'{key} = {(mask >> bit) & 1}\n' for bit, key in enumerate(keys))
         (profiles / f'{name}.ini').write_text(text)
     print('Finalized Turbo package: matching adapter folders and stability documentation')

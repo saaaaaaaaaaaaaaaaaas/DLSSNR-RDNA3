@@ -12,7 +12,7 @@ if len(sys.argv) != 3:
     raise SystemExit('usage: build_quality_update.py <assembled package> <output directory>')
 pkg, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
-path = out / 'Temporal-Quality-z1e.6-OptiScaler-update.zip'
+path = out / 'Temporal-Quality-z1e.7-OptiScaler-update.zip'
 files = {}
 
 
@@ -27,7 +27,11 @@ for folder in audit.NETWORKS:
     if folder.startswith('int4/silver-ultra-variants'):
         continue
     dest = 'game/' + folder.removeprefix('int4/') + '/runtime/'
-    for module in ('runtime_seamless.spv', 'runtime_seamless_pair.spv', 'runtime_flow_lite.spv'):
+    for f in (pkg / folder / 'temporal').glob('temporal_*.spv'):
+        add('game/' + folder.removeprefix('int4/') + '/temporal/' + f.name, f)
+    marker = 'temporal/network-history-v1.txt'
+    add('game/' + folder.removeprefix('int4/') + '/' + marker, pkg / folder / marker)
+    for module in ('runtime_network_history.spv', 'runtime_network_history_fast.spv', 'runtime_seamless_fused.spv', 'runtime_seamless.spv', 'runtime_seamless_pair.spv', 'runtime_flow_lite.spv'):
         source = pkg / folder / 'runtime' / module
         if source.read_bytes() != (pkg / 'dlssnr-amd/shaders/runtime' / module).read_bytes():
             raise ValueError('inconsistent runtime file ' + str(source))
@@ -36,13 +40,13 @@ for notice in (pkg / 'optiscaler/asi').glob('*.txt'):
     add('licenses/' + notice.name, notice)
 add('licenses/Seamless-MIT-LICENSE.txt', pkg / 'dlssnr-amd/shaders/runtime/Seamless-MIT-LICENSE.txt')
 add('licenses/LICENSE.txt', pkg / 'DLSSNR-AMD-LICENSE.txt')
-for doc in ['TEMPORAL-SHADOWS.md', 'TEMPORAL-QUALITY.md']:
+for doc in ['Z1E-011-7-RELEASE.md']:
     add(doc, pkg / doc)
 for profile in sorted((pkg / 'profiles').glob('*.ini')):
     add('profiles/' + profile.name, profile)
 if 'profiles/baseline.ini' not in files:
     raise ValueError('missing comparison profiles')
-files['README.txt']=b'''Temporal Quality v0.1.1-z1e.6 for existing RDNA3 v0.1.1-z1e.5 or shadow1 OptiScaler installs on Proton x64.
+files['README.txt']=b'''Temporal Quality v0.1.1-z1e.7 for existing RDNA3 v0.1.1-z1e.6 OptiScaler installs on Proton x64.
 
 Close the game. Back up OptiScaler/plugins/dlssnr-amd.asi, dlssnr-amd and
 dlssnr-amd.ini. Merge the contents of game/ into the folder with the game EXE.
@@ -50,7 +54,7 @@ Keep your model files, OptiScaler installation and INI. Copy the ASI and
 all included runtime shaders together. Do not delete the old folders.
 For a clean install use the full Turbo archive with install.sh instead.
 
-Open NR Control > Network > Seamless temporal NR. All new switches default off.
+Open NR Control > Network > Seamless temporal NR. Network history defaults on.
 The profiles are INI fragments. Merge the listed keys into the existing
 [Temporal] section, keeping the other sections intact, or use the menu.
 Wait several full passes after each change. Restore the backup to roll back.

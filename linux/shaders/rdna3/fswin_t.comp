@@ -3671,7 +3671,12 @@ void main() {
     // pre block uses: with the gate closed this is exactly the production
     // arithmetic, which is what lets the first frame stay byte-identical.
     float w=0.0;
-    if(nr_temporal[0].x!=0.0) {
+    if(nr_temporal[0].x==2.0) {
+        // Read directly even with HPASS, since PreHistory can be disabled.
+        vec4 h=texelFetch(nr_history,pixel,0);
+        w=h.a*clamp(1.0/(1.0+exp(-ow))*clamp(nr_temporal[0].w,0.0,1.0),0.0,1.0);
+        rgb=mix(rgb,h.rgb,w);
+    } else if(nr_temporal[0].x!=0.0) {
 #if NR_TEMPORAL_HPASS
         const vec3 hist=imageLoad(nr_hpass,pixel).rgb;
 #else

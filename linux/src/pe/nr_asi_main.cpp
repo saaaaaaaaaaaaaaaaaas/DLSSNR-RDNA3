@@ -671,6 +671,7 @@ struct Layer {
 // A layer's row in NR Control's status. The one layer of a file without [LayerN] is its Layer 1, as NR Control shows it.
 int row_number(const Layer& l) { return std::max(l.cfg.number, 1); }
 struct Chain {
+    bool temporal_depth = false;
     uint32_t output_rect = 1;
     uint64_t version = 0;
     std::vector<Layer> layers;         // enabled, by number
@@ -690,6 +691,7 @@ std::shared_ptr<const Chain> chain_now() {
     if (!file.poll(std::string(nr::pe::module_folder()) + "\\dlssnr-amd.ini", config) && current) return current;
     auto next = std::make_shared<Chain>();
     Chain& chain = *next;
+    chain.temporal_depth = config.temporal_depth;
     chain.version = current ? current->version : 0;
     std::string said;
     for (const nr::pe::LayerConfig& l : config.layers) {
@@ -5816,7 +5818,8 @@ NVSDK_NGX_Result NR_NGX_MSABI hk_evaluate(ID3D12GraphicsCommandList* cmd, const 
     const nr::asi::Wilsjo2Frame wf = wilsjo2_frame(p, f, st);
     g_present.wanted = present_wanted;
     if (present_wanted) {
-        bool depth_wanted = nr::pe::g_motion_without_depth_now.load() != 1 || chain->inspect.hold;
+        bool depth_wanted = nr::pe::g_motion_without_depth_now.load() != 1 || chain->inspect.hold ||
+                            chain->temporal_depth;
         for (const Layer& l : chain->layers)
             // (Passes (fast) Interleaved reads the depth itself - its anti-ghost's disocclusion test and vector
             // dilation - whatever the network does: without the copy those tests never ran at Present)

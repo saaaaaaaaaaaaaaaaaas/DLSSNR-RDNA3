@@ -13,7 +13,13 @@ layout(binding=4) uniform sampler2D previous_residual;
 layout(binding=5) uniform sampler2D previous_guide;
 layout(binding=6, rgba16f) uniform image2D projected;
 layout(binding=7, rgba16f) uniform image2D next_residual;
+#ifdef NR_FUSED_HISTORY
+layout(binding=8, rgba32f) uniform image2D next_guide;
+layout(binding=32, rgba32f) uniform writeonly image2D carried_path;
+layout(binding=33) uniform sampler2D network_anchor;
+#else
 layout(binding=8, rgba32f) uniform writeonly image2D next_guide;
+#endif
 layout(binding=9) uniform sampler2D previous_tone;
 layout(binding=10) uniform sampler2D previous_target;
 layout(binding=11) uniform sampler2D previous_statistics;
@@ -57,6 +63,9 @@ layout(push_constant) uniform Push {
     layout(offset=60) uint samples;
 #endif
 #ifdef NR_TEMPORAL_PAIR
+#ifdef NR_FUSED_HISTORY
+    layout(offset=96) uint transport;
+#endif
     layout(offset=100) uint options;
 #else
     layout(offset=68) uint options;
@@ -246,6 +255,9 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
     imageStore(next_target,p,vec4(anchor.rgb,max(anchor.a,0)));
     imageStore(next_statistics,p,vec4(raw_l,trusted?(full?h.x:h.y):raw_l,trusted?(full?h.y:h.z):raw_l,instability));
     imageStore(next_residual,p,vec4(finite3(detail)?clamp(detail,vec3(-65504),vec3(65504)):vec3(0),clamp(detail_conf,0,1)));
+#ifdef NR_FUSED_HISTORY
+    if(pc.mode==2u) return; // Finish reading neighbouring paths before replacing this guide.
+#endif
     imageStore(next_guide,p,vec4(c,depth_at(p)));
 }
 // x holds full-pass output gain, yzw hold the uncorrected bias of each
@@ -283,6 +295,12 @@ vec3 correct_phase(ivec2 p,vec3 c,vec3 result) {
     return result;
 }
 #include "include/seamless/bands.glsl"
+#ifdef NR_FUSED_HISTORY
+#define path next_guide
+#define NR_NETWORK_FAST 1
+#include "include/seamless/network_path.glsl"
+#undef path
+#endif
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if(any(greaterThanEqual(p,ivec2(pc.width,pc.height)))) return;
@@ -293,6 +311,18 @@ void main() {
         if(enabled(GLOBAL_PHASE)) track_global(p);
         return;
     }
+#ifdef NR_FUSED_HISTORY
+    // The old guide is still sampled during projection. Only overwrite it
+    // during skip stabilization. Full frames borrow fresh_gain until mode 4.
+    if(pc.mode==0u || pc.mode==2u) {
+        vec2 uv=(vec2(p)+0.5)/vec2(pc.width,pc.height);
+        float d=pc.has_depth!=0u?textureLod(depth,uv,0).r:0;
+        vec4 h=network_path(p,vector_at(network_motion_pixel(p,d)),color_at(p),d,pc.transport==1u,pc.mode==0u?2u:0u);
+        if(pc.mode==0u) imageStore(fresh_gain,p,h);
+        else imageStore(carried_path,p,h);
+    }
+    if(pc.mode==3u) imageStore(next_guide,p,vec4(color_at(p),depth_at(p)));
+#endif
     if(pc.mode==0u) {reproject(p);return;}
     vec4 src=texelFetch(shown,p,0);
     if(pc.mode==4u) {

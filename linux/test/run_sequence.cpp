@@ -104,6 +104,19 @@ int main(int argc, char** argv) try {
     frame.feature = 1;
     nr::Controls controls;
     controls.reuse_every = reuse_every;
+    if(std::getenv("RUN_SEQUENCE_QUALITY")) {
+        auto& t=controls.temporal;
+        t.blend_histories=t.motion_refinement=t.multi_scale=true;
+        t.depth=0.08f;t.color=0.222f;
+    }
+    if(const char* x=std::getenv("RUN_SEQUENCE_NETWORK_HISTORY")) controls.temporal.network_history=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_NATIVE_HISTORY_FILTER")) controls.temporal.native_history_filter=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_NATIVE_MOTION_SAMPLING")) controls.temporal.native_motion_sampling=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_NATIVE_DEPTH_SELECTION")) controls.temporal.native_depth_selection=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_FUSED")) controls.temporal.fused_history=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_NETWORK_FAST")) controls.temporal.network_history_fast=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_PRE")) controls.pre_history=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_POST")) controls.history_strength=std::strtof(x,nullptr);
     if(const char* x=std::getenv("RUN_SEQUENCE_HISTORIES")) controls.temporal.history_frames=std::atoi(x);
     if(const char* x=std::getenv("RUN_SEQUENCE_FLOW")) controls.temporal.optical_flow_lite=std::atoi(x)!=0;
     if(const char* x=std::getenv("RUN_SEQUENCE_FLOW_RESOLUTION")) controls.temporal.optical_flow_resolution=std::atoi(x);
@@ -243,9 +256,16 @@ int main(int argc, char** argv) try {
                     result.frame.network_dispatches, ms);
         uint64_t times[2]{};
         NRVK_CHECK(vkGetQueryPoolResults(ctx.device,queries,0,2,sizeof(times),times,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT));
+        if(std::getenv("RUN_SEQUENCE_NETWORK_HISTORY"))
+            std::printf("history frame %d consumed %d\n",i,int(result.history_consumed));
         std::printf("gpu frame %d %.6f ms\n",i,double(times[1]-times[0])*properties.limits.timestampPeriod/1e6);
         std::vector<uint16_t> out(rgba.size());
         ctx.download(fast_stage?stage_output:image, out.data(), out.size() * 2);
+        if (const char* pattern=std::getenv("RUN_SEQUENCE_HALF_OUT")) {
+            char raw[1024]; std::snprintf(raw,sizeof raw,pattern,i);
+            if (!std::ofstream(raw,std::ios::binary).write(reinterpret_cast<const char*>(out.data()),out.size()*2))
+                throw std::runtime_error("cannot write FP16 test output");
+        }
         std::vector<uint8_t> bytes(rgba.size());
         for (size_t k = 0; k < out.size(); ++k) {
             const float value=from_half(out[k]);

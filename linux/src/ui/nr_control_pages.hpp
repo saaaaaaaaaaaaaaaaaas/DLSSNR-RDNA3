@@ -1266,30 +1266,26 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
             if(ImGui::IsItemDeactivatedAfterEdit()) {ini.set("Temporal",key,std::to_string(pending[key]));pending.erase(key);}
         }
         ini_flag(ini,"Fill rejected enhancement","Temporal","HoleFill","1","Reconstructs conservative tone from compatible nearby surfaces when detailed history is rejected.");
-        ini_flag(ini,"Adaptive shadow chroma","Temporal","AdaptiveChroma","0",
-                 "Reduce color rejection from small RGB fluctuations near black.");
-        ini_flag(ini,"Hybrid shadow lighting","Temporal","HybridLighting","0",
-                 "Carry bounded additive lighting near black and relative gain in bright areas.");
-        ini_flag(ini,"Correct phase flicker","Temporal","PhaseCorrection","0",
-                 "Compare each reconstructed phase with the last full output on stable dark surfaces.");
-        ini_flag(ini,"Local shadow fill","Temporal","AdaptiveFill","0",
-                 "Prefer nearby compatible lighting. Requires Fill rejected enhancement.");
         ini_flag(ini,"Blend two histories","Temporal","BlendHistories","0",
                  "Mix compatible detail and lighting using both previous histories. Requires two histories.");
-        ini_flag(ini,"Temporal detail reconstruction","Temporal","TemporalDetail","0",
-                 "Use bounded Catmull-Rom interpolation and recover local texture contrast.");
-        ini_flag(ini,"Reactive mask","Temporal","ReactiveMask","0",
-                 "Fade stale detail on changing highlights, effects and moving reflections.");
-        ini_flag(ini,"YCoCg variance clipping","Temporal","VarianceClipping","0",
-                 "Limit transferred brightness and color outliers using a local 3x3 neighborhood.");
         ini_flag(ini,"Motion vector refinement","Temporal","MotionRefinement","0",
                  "Validate adjacent motion at surface boundaries. Works with or without Optical Flow Lite.");
-        ini_flag(ini,"Adaptive detail recovery","Temporal","DetailRecovery","0",
-                 "Estimate missing enhancement from the current texture and compatible nearby edits.");
-        ini_flag(ini,"Global phase stabilization","Temporal","GlobalPhase","0",
-                 "Stabilize repeating changes in brightness, saturation, contrast and detail across the frame.");
         ini_flag(ini,"Multi-scale reconstruction (experimental)","Temporal","MultiScale","0",
                  "Filter low, middle and high frequency bands at quarter, half and full resolution. Uses extra GPU memory.");
+        ini_flag(ini,"Network history across skips (experimental)","Temporal","NetworkHistory","1",
+                 "Carry the last full NR result through motion on skipped frames. Honors Pre and Post history. Uses extra GPU memory.");
+        ini_flag(ini,"Reuse buffers for network history","Temporal","NetworkHistoryFast","1",
+                 "Requires Network history across skips and two previous histories. Reuses three full-size images. Saves one copy with FP16 history and two with FP32.");
+        ini_flag(ini,"Fuse network history (experimental)","Temporal","FusedHistory","1",
+                 "Requires both network history switches and two previous histories. FP32 history keeps a separate pass on full frames.");
+        ini_flag(ini,"Native history filter","Temporal","NativeHistoryFilter","0",
+                 "Use the five-tap Catmull-Rom filter on full frames with NetworkHistory.");
+        ini_flag(ini,"Native motion sampling","Temporal","NativeMotionSampling","0",
+                 "Use nearest motion vectors when resizing the game motion buffer for Temporal.");
+        ini_flag(ini,"Force depth capture","Temporal","ForceDepthCapture","0",
+                 "Request game depth at D3D12 Present for Temporal. Adds depth copies and synchronization when needed.");
+        ini_flag(ini,"Native depth selection","Temporal","NativeDepthSelection","0",
+                 "Use motion from the nearest depth in a five-point neighborhood for shared network history. Requires game depth and NetworkHistory.");
         ini_flag(ini,"Show reconstruction confidence","Temporal","Confidence","0","Green is trusted detail. Red is rejected history or spatial reconstruction.");
         ini_flag(ini,"Log reconstruction GPU time","Temporal","GpuTiming","1","Nonblocking GPU timestamps and full/reconstructed/unexpected inference counts in the NR log.");
     }

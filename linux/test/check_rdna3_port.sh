@@ -29,8 +29,12 @@ for name, method in [('optiscaler', 0), ('optiscaler-renodx', 0), ('addon', 1)]:
     assert cfg.getint('RenoDX', 'NRFastInterleavedPreset') == 1, name
     assert cfg.has_section('Temporal') and not cfg.has_section('Reuse'), name
     assert cfg.getint('Temporal', 'Interval') == 2, name
-    for key in ['AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'BlendHistories', 'TemporalDetail', 'ReactiveMask', 'VarianceClipping', 'MotionRefinement', 'DetailRecovery', 'GlobalPhase', 'MultiScale']:
+    for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'NativeHistoryFilter', 'NativeMotionSampling', 'ForceDepthCapture', 'NativeDepthSelection']:
         assert not cfg.getboolean('Temporal', key), name
+    for key in ['NetworkHistory', 'NetworkHistoryFast', 'FusedHistory']:
+        assert cfg.getboolean('Temporal', key), name
+    for key in ['AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'TemporalDetail', 'ReactiveMask', 'VarianceClipping', 'DetailRecovery', 'GlobalPhase']:
+        assert not cfg.has_option('Temporal', key), name
     assert cfg.getint('Temporal', 'HistoryFrames') == 2, name
     assert not cfg.getboolean('Temporal', 'OpticalFlowLite'), name
     assert cfg.getint('Temporal', 'OpticalFlowResolution') == 50, name

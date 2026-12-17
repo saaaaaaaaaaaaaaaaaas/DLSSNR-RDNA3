@@ -76,17 +76,15 @@ void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::st
         else if(key=="holefill") t.hole_fill=*b;
         else if(key=="confidence") t.confidence=*b;
         else if(key=="gputiming") t.gpu_timing=*b;
-        else if(key=="adaptivechroma") t.adaptive_chroma=*b;
-        else if(key=="hybridlighting") t.hybrid_lighting=*b;
-        else if(key=="phasecorrection") t.phase_correction=*b;
-        else if(key=="adaptivefill") t.adaptive_fill=*b;
         else if(key=="blendhistories") t.blend_histories=*b;
-        else if(key=="temporaldetail") t.temporal_detail=*b;
-        else if(key=="reactivemask") t.reactive_mask=*b;
-        else if(key=="varianceclipping") t.variance_clipping=*b;
         else if(key=="motionrefinement") t.motion_refinement=*b;
-        else if(key=="detailrecovery") t.detail_recovery=*b;
-        else if(key=="globalphase") t.global_phase=*b;
+        else if(key=="nativehistoryfilter") t.native_history_filter=*b;
+        else if(key=="nativemotionsampling") t.native_motion_sampling=*b;
+        else if(key=="forcedepthcapture") t.force_depth_capture=*b;
+        else if(key=="nativedepthselection") t.native_depth_selection=*b;
+        else if(key=="fusedhistory") t.fused_history=*b;
+        else if(key=="networkhistoryfast") t.network_history_fast=*b;
+        else if(key=="networkhistory") t.network_history=*b;
         else if(key=="multiscale") t.multi_scale=*b;
         else if(key=="opticalflowlite") t.optical_flow_lite=*b;
     }
@@ -1480,6 +1478,13 @@ bool read_chain(const std::string& path, ChainConfig& out) {
         return nullptr;
     };
     ChainConfig c;
+#if NR_ARCH_RDNA3
+    if (const auto* r = section("temporal")) {
+        TemporalSettings t;
+        for (const auto& [key, value] : *r) parse_temporal_key(t, lower(key), value);
+        c.temporal_depth = t.enabled && t.interval >= 2 && t.force_depth_capture;
+    }
+#endif
     c.hud.mode = g_hudfix_default;
     if (const auto* r = section("renodx"))
         for (const auto& [key, value] : *r)
@@ -2026,28 +2031,34 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "Confidence = %d\n"
         "; Confidence debug view: green detail, red rejected/filled history.\n"
         "GpuTiming = %d\n"
-        "; Shadow experiments. AdaptiveFill requires HoleFill. BlendHistories requires two histories.\n"
-        "AdaptiveChroma = %d\n"
-        "HybridLighting = %d\n"
-        "PhaseCorrection = %d\n"
-        "AdaptiveFill = %d\n"
+        "; BlendHistories requires two histories.\n"
         "BlendHistories = %d\n"
-        "; Frame-wide quality experiments. MultiScale and GlobalPhase allocate additional histories.\n"
-        "TemporalDetail = %d\n"
-        "ReactiveMask = %d\n"
-        "VarianceClipping = %d\n"
+        "; MultiScale allocates additional histories.\n"
         "MotionRefinement = %d\n"
-        "DetailRecovery = %d\n"
-        "GlobalPhase = %d\n"
         "MultiScale = %d\n"
+        "; Reproject the last full network output across skipped frames for NRPreHistory and NRPostHistory.\n"
+        "NetworkHistory = %d\n"
+        "; Reuse guides for network history with HistoryFrames=2.\n"
+        "NetworkHistoryFast = %d\n"
+        "; Fold network history into Temporal with NetworkHistoryFast and two previous histories.\n"
+        "FusedHistory = %d\n"
+        "; Use the five-tap Catmull-Rom filter on full frames with NetworkHistory.\n"
+        "NativeHistoryFilter = %d\n"
+        "; Use nearest motion vectors when resizing the game motion buffer for Temporal.\n"
+        "NativeMotionSampling = %d\n"
+        "; Request game depth at D3D12 Present for Temporal. Adds depth copies and synchronization when needed.\n"
+        "ForceDepthCapture = %d\n"
+        "; Use motion from the nearest depth in a five-point neighborhood for shared network history. Requires game depth and NetworkHistory.\n"
+        "NativeDepthSelection = %d\n"
         "HistoryFrames = %d\n"
         "; 1: original reconstruction; 2: analyze t-1 and t-2 using composed engine motion.\n"
         "OpticalFlowLite = %d\n"
         "OpticalFlowResolution = %d\n"
         "; Local fine-detail motion correction. Resolution: 25, 50 or 100 percent of NR input.\n",
         int(t.enabled),t.interval,double(t.depth),double(t.color),int(t.hole_fill),int(t.confidence),int(t.gpu_timing),
-        int(t.adaptive_chroma),int(t.hybrid_lighting),int(t.phase_correction),int(t.adaptive_fill),int(t.blend_histories),
-        int(t.temporal_detail),int(t.reactive_mask),int(t.variance_clipping),int(t.motion_refinement),int(t.detail_recovery),int(t.global_phase),int(t.multi_scale),
+        int(t.blend_histories),
+        int(t.motion_refinement),int(t.multi_scale),int(t.network_history),int(t.network_history_fast),int(t.fused_history),
+        int(t.native_history_filter),int(t.native_motion_sampling),int(t.force_depth_capture),int(t.native_depth_selection),
         t.history_frames,int(t.optical_flow_lite),t.optical_flow_resolution);
 }
 

@@ -1,0 +1,8 @@
+{
+  "temporal/temporal_post_fp32.spv": "9b4b6581424693dfffa2fbeafef91f66f47c6b3ae14fc089611a18a1afae848d",
+  "temporal/temporal_post_fp32h16.spv": "8f0491fbf2872a31eb435e5a6927947939aa3625625effaa2207999b64111640",
+  "temporal/temporal_post_fp32hp.spv": "86e8d1009770893d58be71d4a643265b17a600c205da330ba1dd01a7ebf5e3e7",
+  "temporal/temporal_pre_fp32.spv": "f78a8a5646c8cc486bce624dc599a8d233d105b215844131cec72a4492058d3f",
+  "temporal/temporal_pre_fp32nh.spv": "1200d82d576dc68f11079aabc70f26ea7d2c583901a173db38a78fd23f5d5dba",
+  "temporal/temporal_pre_fp32nhhp.spv": "6080e572ac16267a1afbccac9e392a5a7d13386c62243e2d278f979315bdfa51"
+}

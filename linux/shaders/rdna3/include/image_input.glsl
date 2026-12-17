@@ -118,7 +118,13 @@ void nr_prepare_features() {
     // stand-in for the real thing, it is what the original does with no motion.
     f[7]=cn.x;f[8]=cn.y;f[9]=cn.z;
 #ifdef NR_TEMPORAL
-    if (nr_temporal[0].x != 0.0) {
+    // Gate 2 is already in current pixel space. Preserve mirrored padding.
+    if (nr_temporal[0].x == 2.0) {
+        vec4 h=texelFetch(nr_history,max(ivec2(sx,sy),ivec2(0)),0);
+        vec3 hn=vec3(f16vec3((f16vec3(h.rgb)-f16vec3(0.5))*NR_F16(0.125)));
+        vec3 features=mix(cn,hn,h.a);
+        f[7]=features.x;f[8]=features.y;f[9]=features.z;
+    } else if (nr_temporal[0].x != 0.0) {
         // Depth picks *where* the motion vector is read, and never becomes a
         // feature of its own: the original samples depth at the centre and four
         // diagonals and reads motion at whichever of them is nearest the camera

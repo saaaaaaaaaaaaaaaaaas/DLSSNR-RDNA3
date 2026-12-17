@@ -161,7 +161,10 @@ def main():
     residual_names = {directory + '/runtime/runtime_seamless.spv' for directory in NETWORKS}
     if not residual_names.issubset(hashes) or len({hashes[name] for name in residual_names}) != 1:
         raise ValueError('all networks require the same residual lighting shader')
-    for module in ('runtime_seamless_pair.spv', 'runtime_flow_lite.spv'):
+    for directory in NETWORKS:
+        if directory + '/temporal/network-history-v1.txt' not in hashes:
+            raise ValueError('missing projected history support in ' + directory)
+    for module in ('runtime_network_history.spv', 'runtime_network_history_fast.spv', 'runtime_seamless_fused.spv', 'runtime_seamless_pair.spv', 'runtime_flow_lite.spv'):
         names = {directory + '/runtime/' + module for directory in NETWORKS}
         if not names.issubset(hashes) or len({hashes[name] for name in names}) != 1:
             raise ValueError('all networks require identical ' + module)
@@ -189,18 +192,26 @@ def main():
         if (config.getint('Temporal', 'HistoryFrames') != 2 or config.getboolean('Temporal', 'OpticalFlowLite') or
                 config.getint('Temporal', 'OpticalFlowResolution') != 50):
             raise ValueError('incorrect two-history/flow defaults: ' + name)
-        for key in ('AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'BlendHistories', 'TemporalDetail', 'ReactiveMask', 'VarianceClipping', 'MotionRefinement', 'DetailRecovery', 'GlobalPhase', 'MultiScale'):
+        for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'NativeHistoryFilter', 'NativeMotionSampling', 'ForceDepthCapture', 'NativeDepthSelection']:
             if config.getboolean('Temporal', key):
-                raise ValueError('shadow experiment enabled by default: ' + key)
+                raise ValueError('unexpected temporal default: ' + key)
+        for key in ['NetworkHistory', 'NetworkHistoryFast', 'FusedHistory']:
+            if not config.getboolean('Temporal', key):
+                raise ValueError('missing history fix: ' + key)
         if config.getboolean('RenoDX', 'NRDittoRelight'):
             raise ValueError('Ditto Lighting must default off: ' + name)
         for key, default in (('NRReconstructionLight', 1.25), ('NRReconstructionDetail', 1.25), ('NRDittoSharpness', 1.0)):
             if config.getfloat('RenoDX', key) != default:
                 raise ValueError('incorrect neural reconstruction default: ' + name + ' ' + key)
+    history_hashes = json.loads((ROOT / "docs/Z1E-011-7-HISTORY.json").read_text())
     qualification = json.loads((ROOT / 'docs/SILVER-WIDE-BOUNDED.json').read_text())
     for mode, directory in (('exact', 'wide'), ('budget', 'wide-budget')):
         prefix = 'int4/silver-ultra-variants/' + directory + '/'
         for relative, expected in qualification['qualified_shader_sha256'][mode].items():
+            # Pre and post now accept a projected history. Validate those six
+            # shared modules against the tested RDNA3 Ultra adapters separately.
+            if relative.startswith('temporal/temporal_'):
+                expected = history_hashes[relative]
             if hashes.get(prefix + relative) != expected:
                 raise ValueError('release differs from qualified Wide shader: ' + prefix + relative)
         marker = prefix + 'wide-speed.json'
@@ -255,7 +266,7 @@ def main():
                                   'matching_network_folders': len(residual_names)},
         'temporal_pair_abi': {'descriptors': 32, 'push_bytes': 104, 'history_frames': 2},
         'optical_flow_lite_abi': {'descriptors': 6, 'push_bytes': 48, 'default_enabled': False, 'default_resolution_percent': 50},
-        'wide_variants_match_gpu_qualification': True,
+        'wide_core_matches_gpu_qualification': True, 'projected_history_sha256': history_hashes,
         'file_sha256': hashes, 'file_bytes': sizes,
         'qualification': 'Existing Motion and full-NR validation; real game/HDR/FG x4 presentation unverified',
     }
