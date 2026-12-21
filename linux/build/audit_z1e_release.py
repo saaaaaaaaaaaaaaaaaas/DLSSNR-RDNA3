@@ -23,7 +23,7 @@ NETWORKS = (
     'int4/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra/shaders',
     'int4/silver-ultra-variants/conservative',
     'int4/silver-ultra-variants/wide',
-    'int4/silver-ultra-variants/wide-budget',
+    *(f'int4/silver-ultra-variants/wide-{mode}' for mode in ('uniform', 'compact', 'stripe')),
     'int4/silver-ultra-variants/maximum',
 )
 CONSUMERS = ('reshade/dlssnr_amd.addon64', 'int4/reshade/dlssnr_amd.addon64',
@@ -192,7 +192,7 @@ def main():
         if (config.getint('Temporal', 'HistoryFrames') != 2 or config.getboolean('Temporal', 'OpticalFlowLite') or
                 config.getint('Temporal', 'OpticalFlowResolution') != 50):
             raise ValueError('incorrect two-history/flow defaults: ' + name)
-        for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'NativeHistoryFilter', 'NativeMotionSampling', 'ForceDepthCapture', 'NativeDepthSelection']:
+        for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'NativeHistoryFilter', 'NativeMotionSampling', 'ForceDepthCapture', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard']:
             if config.getboolean('Temporal', key):
                 raise ValueError('unexpected temporal default: ' + key)
         for key in ['NetworkHistory', 'NetworkHistoryFast', 'FusedHistory']:
@@ -205,9 +205,13 @@ def main():
                 raise ValueError('incorrect neural reconstruction default: ' + name + ' ' + key)
     history_hashes = json.loads((ROOT / "docs/Z1E-011-7-HISTORY.json").read_text())
     qualification = json.loads((ROOT / 'docs/SILVER-WIDE-BOUNDED.json').read_text())
-    for mode, directory in (('exact', 'wide'), ('budget', 'wide-budget')):
+    overrides = json.loads((ROOT / 'docs/Z1E-011-8-SHADERS.json').read_text())
+    for mode in ('exact', 'uniform', 'compact', 'stripe'):
+        directory = 'wide' if mode == 'exact' else 'wide-' + mode
         prefix = 'int4/silver-ultra-variants/' + directory + '/'
-        for relative, expected in qualification['qualified_shader_sha256'][mode].items():
+        qualified = qualification['qualified_shader_sha256']['exact']
+        for relative, expected in qualified.items():
+            expected = overrides.get(mode, {}).get(relative, expected)
             # Pre and post now accept a projected history. Validate those six
             # shared modules against the tested RDNA3 Ultra adapters separately.
             if relative.startswith('temporal/temporal_'):

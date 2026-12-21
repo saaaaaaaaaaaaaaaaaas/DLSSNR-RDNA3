@@ -4,7 +4,7 @@ The default is full NR every second real frame. Other frames reconstruct its
 enhancement from current input and validated past history. No future frame or
 extra frame-generation stage is used.
 
-NR Control > Network > Seamless temporal NR controls this mode.
+NR Control > Network > Temporal Reconstruction controls this mode.
 In dlssnr-amd.ini, [Temporal] Enabled=0 runs full NR on every real frame.
 Interval accepts 2..4. Old [Reuse] settings are retired on RDNA3.
 
@@ -20,4 +20,9 @@ RDNA3-SEAMLESS.md and RDNA3-SEAMLESS-VALIDATION.json.
 
 NetworkHistory restores Pre and Post history on full frames after skips.
 NetworkHistoryFast and FusedHistory reduce the cost with HistoryFrames=2.
-All three default on. See Z1E-011-7-RELEASE.md for profiles and tuning.
+All three default on. See Z1E-011-8-RELEASE.md for profiles and tuning.
+
+For dark scenes try profiles/balanced-dark.ini. ShadowResidual transfers
+a bounded lighting correction near black. NoiseAwareHistory tolerates
+small color fluctuations. DarkExposureGuard limits local exposure jumps.
+All three are optional and off by default. Check moving edges for trails.

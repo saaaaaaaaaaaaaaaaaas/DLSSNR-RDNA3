@@ -14,7 +14,8 @@ Projection gather_history(sampler2D r, sampler2D g, sampler2D low,
         float w=(x==0?1-f.x:f.x)*(y==0?1-f.y:f.y);
         w*=depth_weight(d,guide.a)*color_weight(c,guide.rgb);
         if(!(w>0)) continue; // zero times NaN is not a rejected sample
-        float change=abs(log2((luma(c)+kFloor)/(luma(guide.rgb)+kFloor)));
+        float bias=exposure_floor(c,guide.rgb);
+        float change=abs(log2((luma(c)+bias)/(luma(guide.rgb)+bias)));
         float wd=w*clamp(e.a,0,1)*(1-smoothstep(1.0,3.0,change));
         if(wd>0&&finite3(e.rgb)) v.detail+=vec4(e.rgb*exposure_ratio(c,guide.rgb),1)*wd;
         float wt=w*clamp(l.a,0,1);

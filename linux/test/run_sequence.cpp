@@ -110,6 +110,9 @@ int main(int argc, char** argv) try {
         t.depth=0.08f;t.color=0.222f;
     }
     if(const char* x=std::getenv("RUN_SEQUENCE_NETWORK_HISTORY")) controls.temporal.network_history=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_SHADOW_RESIDUAL")) controls.temporal.shadow_residual=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_NOISE_AWARE_HISTORY")) controls.temporal.noise_aware_history=std::atoi(x)!=0;
+    if(const char* x=std::getenv("RUN_SEQUENCE_DARK_EXPOSURE_GUARD")) controls.temporal.dark_exposure_guard=std::atoi(x)!=0;
     if(const char* x=std::getenv("RUN_SEQUENCE_NATIVE_HISTORY_FILTER")) controls.temporal.native_history_filter=std::atoi(x)!=0;
     if(const char* x=std::getenv("RUN_SEQUENCE_NATIVE_MOTION_SAMPLING")) controls.temporal.native_motion_sampling=std::atoi(x)!=0;
     if(const char* x=std::getenv("RUN_SEQUENCE_NATIVE_DEPTH_SELECTION")) controls.temporal.native_depth_selection=std::atoi(x)!=0;

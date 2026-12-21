@@ -439,11 +439,12 @@ Only the files in the installation record are deleted (dlssnr-amd.ini and the lo
 of the game folder that the installation replaced (for example another mod's dxgi.dll) is put back
 from dlssnr-amd-backup/.
 
-Silver Ultra shader options (RDNA3 Turbo): No change, Conservative, Wide and
-Budget. Wide now uses exact streamed MLP scheduling and keeps
-the original Wide image. Wide budget additionally reduces only the C64 decoder
-MLP; see SILVER-WIDE-BOUNDED.md for measured speed and NVIDIA-reference PSNR.
-These are neural-pass measurements, not game FPS. Original Wide already differs
-from stock Ultra. Maximum has larger image changes and exceeds the 3 dB budget.
-For unattended installs use --silver-ultra stock, conservative, wide, wide-budget
-or the older experimental maximum. Only Silver Ultra is affected; models and weights stay unchanged.
+Silver Ultra shader options (RDNA3 Turbo)
+Use --silver-ultra stock, conservative, wide, wide-uniform, wide-compact
+or wide-stripe. The older maximum option remains available by command line.
+Uniform shares wave IDs. Compact adds a smaller attention shader. Stripe
+changes LDS layout for three passes. Try Stripe at 720p and Compact at
+1080p or above. Stripe was faster at low resolution and slower at higher
+resolutions than Compact on Z1 Extreme. The three new options matched
+Wide byte for byte on tested frames. Budget has been retired from this
+package. See Z1E-011-8-RELEASE.md for measurements and Temporal settings.

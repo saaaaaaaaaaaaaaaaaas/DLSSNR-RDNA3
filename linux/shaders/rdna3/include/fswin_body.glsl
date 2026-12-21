@@ -270,7 +270,7 @@
                 NR_LOAD_ACC_COL(dst, act_e4m3, tbase[m] + k * 256u, 16u);
                 if (NR_TOOB(uint(m)))
                     for (int j = 0; j < 8; ++j) dst[j] = NR_E4M3(0.0);
-                NR_STORE_ACC_COL(dst, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + k) * 256u, 16u);
+                NR_LDS_STORE_ACC_COL(dst, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + k) * 256u, 16u);
             }
     } else
 #endif
@@ -332,7 +332,7 @@
 #endif
             // Tile-blocked [token][16 channels]: the layout NR_STORE_ACC_COL(.., 16u) writes.
             for (int j = 0; j < 8; ++j)
-                lds_x[NR_LXB_ (uint(m) * uint(NR_CF) + k) * 256u + slot * 16u + rbase + uint(j)] = src[j];
+                lds_x[NR_LXB_ (uint(m) * uint(NR_CF) + k) * 256u + NR_LDS_INDEX(slot, rbase + uint(j))] = src[j];
 #else
             NR_FRAG_E4M3 dst;
             NR_LOAD_ACC_COL(dst, act_e4m3, tbase[m] + k * 256u, 16u);
@@ -341,7 +341,7 @@
             if (NR_TOOB(uint(m)))
                 for (int j = 0; j < 8; ++j) dst[j] = NR_E4M3(0.0);
 #endif
-            NR_STORE_ACC_COL(dst, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + k) * 256u, 16u);
+            NR_LDS_STORE_ACC_COL(dst, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + k) * 256u, 16u);
 #endif
         }
 #if NR_SWI4
@@ -356,8 +356,8 @@
         const uint hh = lane / 16u;
         for (int m = 0; m < NR_MF; ++m) NR_MSK4(NR_MG(m)) {
             NR_FRAG_B xf0, xf1;
-            NR_LOAD_B(xf0, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + uint(nrhw_h * 2)) * 256u, 16u);
-            NR_LOAD_B(xf1, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + uint(nrhw_h * 2 + 1)) * 256u, 16u);
+            NR_LDS_LOAD_B(xf0, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + uint(nrhw_h * 2)) * 256u, 16u);
+            NR_LDS_LOAD_B(xf1, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + uint(nrhw_h * 2 + 1)) * 256u, 16u);
             float v_[16];
             for (int j = 0; j < 16; ++j) v_[j] = hh == 0u ? float(xf0[j]) : float(xf1[j]);
             const uint qb = qix + (uint(nrhw_h * 2) + hh) * 16u;
@@ -821,7 +821,7 @@
             NR_EXPAND_KLOOP for (int k = 0; k < NR_CF; ++k) {
                 NR_FRAG_B xbk[NR_MF];
                 for (int m = 0; m < NR_MF; ++m)
-                    NR_LOAD_B(xbk[m], lds_x, NR_LXB_
+                    NR_LDS_LOAD_B(xbk[m], lds_x, NR_LXB_
                               uint(m * NR_CF + k) * 256u + NR_OPQ(1u + uint(h)), 16u);
 #if defined(NR_PACKED_EXPAND)
 #if NR_ACC_F16 != 0 || NR_F16_MMA
@@ -943,7 +943,7 @@
 #if NR_HWAVES
                 NR_FRAG_B xbk[NR_MF];
                 for (int m = 0; m < NR_MF; ++m)
-                    NR_LOAD_B(xbk[m], lds_x, NR_LXB_ uint(m * NR_CF + k) * 256u, 16u);
+                    NR_LDS_LOAD_B(xbk[m], lds_x, NR_LXB_ uint(m * NR_CF + k) * 256u, 16u);
 #endif
                 // One weight fragment, NR_MF products: the point of widening M.
                 NR_OPA wf;
@@ -1065,7 +1065,7 @@
 #endif
 #if NR_HWAVES
             for (int m = 0; m < NR_MF; ++m) NR_MG(m)
-                NR_STORE_ACC_COL(mqf[m], lds_y, NR_LXB_ uint(m * NR_CF + nf) * 256u, 16u);
+                NR_LDS_STORE_ACC_COL(mqf[m], lds_y, NR_LXB_ uint(m * NR_CF + nf) * 256u, 16u);
 #endif
         }
     }
@@ -1262,7 +1262,7 @@
         const int n=nrhw_h*NR_DF+p;
         for(int m=0;m<NR_MF;++m) NR_MG(m) {
             NR_FRAG_B yr;
-            NR_LOAD_B(yr,lds_x, NR_LXB_ uint(m*NR_CF+n)*256u+NR_OPQ(80u),16u);
+            NR_LDS_LOAD_B(yr,lds_x, NR_LXB_ uint(m*NR_CF+n)*256u+NR_OPQ(80u),16u);
             for(int c=0;c<8;c+=2) {
                 const uint off=pc.rs_off+uint(n)*16u+NR_ROW(c);
 #if NR_RESIDUAL_F32
@@ -1279,7 +1279,7 @@
     for(int k=0;k<NR_KCF;++k) {
         NR_FRAG_B ctx[NR_MF];
         for(int m=0;m<NR_MF;++m)
-            NR_LOAD_B(ctx[m],lds_y, NR_LXB_ uint(m*NR_CF+k)*256u+NR_OPQ(64u),16u);
+            NR_LDS_LOAD_B(ctx[m],lds_y, NR_LXB_ uint(m*NR_CF+k)*256u+NR_OPQ(64u),16u);
         NR_OPA wf0,wf1;
         NR_WEIGHT_PAIR(wf0,wf1,pc.ct_off,uint(nrhw_h*NR_DF),uint(k),uint(NR_KCF))
         for(int m=0;m<NR_MF;++m) NR_MG(m) NR_MMA(nr_contract_acc[0][m],wf0,ctx[m]);
@@ -1298,7 +1298,7 @@
         // same components, the register form indexed as xb[m][n].
         NR_FRAG_B xbk[NR_MF];
         for (int m = 0; m < NR_MF; ++m)
-            NR_LOAD_B(xbk[m], lds_x, NR_LXB_
+            NR_LDS_LOAD_B(xbk[m], lds_x, NR_LXB_
                       uint(m * NR_CF + n) * 256u + NR_OPQ(64u), 16u);
         // This iteration's y only. It is written into `lds_x` below and read
         // back by the output projection; holding it in registers from here to
@@ -1363,7 +1363,7 @@
 #if NR_HWAVES
             NR_FRAG_B ctk[NR_MF];
             for (int m = 0; m < NR_MF; ++m)
-                NR_LOAD_B(ctk[m], lds_y, NR_LXB_
+                NR_LDS_LOAD_B(ctk[m], lds_y, NR_LXB_
                           uint(m * NR_CF + k) * 256u + NR_OPQ(1u + uint(nn)), 16u);
 #endif
 #if NR_WPF
@@ -1444,7 +1444,7 @@
         // Back into lds_x, NR_LXB_ in place: this wave is the only writer of rows n,
         // and every wave finished reading x before the barrier above.
         for (int m = 0; m < NR_MF; ++m) NR_MG(m) {
-            NR_STORE_ACC_COL(NR_YQ(m, n), lds_x, NR_LXB_ uint(m * NR_CF + n) * 256u, 16u);
+            NR_LDS_STORE_ACC_COL(NR_YQ(m, n), lds_x, NR_LXB_ uint(m * NR_CF + n) * 256u, 16u);
         }
 #endif
     }
@@ -1465,7 +1465,7 @@
             uint yq4[8]; nr_s4q(yq4, wgt_u32[NR_SWI4_REC + 10u] + r4 * 16u + 8u * hh4);
             for (int m = 0; m < NR_MF; ++m) NR_MSK4(NR_MGQ(m)) {
                 NR_FRAG_B yf;
-                NR_LOAD_B(yf, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + r4) * 256u, 16u);
+                NR_LDS_LOAD_B(yf, lds_x, NR_LXB_ (uint(m) * uint(NR_CF) + r4) * 256u, 16u);
                 float v_[8];
                 for (int c = 0; c < 8; ++c) v_[c] = hh4 == 0u ? float(yf[c]) : float(yf[8 + c]);
                 lds_y4[NR_SWI4_X4 + uint(m) * uint(2 * NR_C) + (st4 / 2u) * 128u
@@ -1599,7 +1599,7 @@
             for (int k = 0; k < NR_CF; ++k) {
                 NR_FRAG_B yk[NR_MF];
                 for (int m = 0; m < NR_MF; ++m)
-                    NR_LOAD_B(yk[m], lds_x, NR_LXB_
+                    NR_LDS_LOAD_B(yk[m], lds_x, NR_LXB_
                               uint(m * NR_CF + k) * 256u + NR_OPQ(128u), 16u);
 #if defined(NR_PACKED_QKV)
 #if NR_ACC_F16 != 0 || NR_QK_TOGETHER != 1 || NR_DF != 2
@@ -1700,7 +1700,7 @@
             for (int k = 0; k < NR_CF; ++k) {
                 NR_FRAG_B yk[NR_MF];
                 for (int m = 0; m < NR_MF; ++m)
-                    NR_LOAD_B(yk[m], lds_x, NR_LXB_
+                    NR_LDS_LOAD_B(yk[m], lds_x, NR_LXB_
                               uint(m * NR_CF + k) * 256u + NR_OPQ(129u), 16u);
                 for (int r = 0; r < NR_DF; ++r) {
                     NR_OPA wf;
@@ -1825,7 +1825,7 @@
                 // is the context product's V^T A operand component for component.
                 NR_FRAG_A yka[NR_MF];
                 for (int m = 0; m < NR_MF; ++m)
-                    NR_LOAD_A(yka[m], lds_x, NR_LXB_
+                    NR_LDS_LOAD_A(yka[m], lds_x, NR_LXB_
                               uint(m * NR_CF + k) * 256u + NR_OPQ(130u), 16u);
                 for(int r=0;r<NR_DF;r+=2) {
                     NR_FRAG_B wb0,wb1;
@@ -1837,7 +1837,7 @@
 #else
                 NR_FRAG_B yk[NR_MF];
                 for (int m = 0; m < NR_MF; ++m)
-                    NR_LOAD_B(yk[m], lds_x, NR_LXB_
+                    NR_LDS_LOAD_B(yk[m], lds_x, NR_LXB_
                               uint(m * NR_CF + k) * 256u + NR_OPQ(130u), 16u);
 #if defined(NR_PACKED_QKV)
 #if NR_ACC_F16 != 0 || NR_QK_TOGETHER != 1 || NR_DF != 2
@@ -1889,7 +1889,7 @@
                     // stored ColumnMajor at stride 16 is read back ColumnMajor
                     // as an A operand that is [dim][token], which is what the
                     // context product wants. Nothing crosses a wave.
-                    NR_STORE_ACC_COL(vf, lds_y, NR_LXB_
+                    NR_LDS_STORE_ACC_COL(vf, lds_y, NR_LXB_
                                      uint(m * NR_CF + hh * NR_DF + d) * 256u, 16u);
                 }
 #endif
@@ -2176,7 +2176,7 @@
                 // ColumnMajor at stride 16 is read back ColumnMajor as an A
                 // operand that is [dim][token], which is what the context
                 // product wants. Nothing crosses a wave, so no barrier.
-                NR_STORE_ACC_COL(vf, lds_y, NR_LXB_
+                NR_LDS_STORE_ACC_COL(vf, lds_y, NR_LXB_
                                  uint(m * NR_CF + hh * NR_DF + d) * 256u, 16u);
 #elif NR_V_SWAP && !NR_V_REGS
 #if NR_KV_LDS_SWAP
@@ -2566,7 +2566,7 @@
 #if NR_HWAVES
                 // Over this wave's own V tiles for dim fragment e, which the j
                 // loop above has finished with and no later e reads.
-                NR_STORE_ACC_COL(out_context, lds_y, NR_LXB_
+                NR_LDS_STORE_ACC_COL(out_context, lds_y, NR_LXB_
                                  uint(m * NR_CF + hh * NR_DF + e) * 256u, 16u);
 #else
                 NR_STORE_ACC_COL(out_context, lds_context,
@@ -2708,7 +2708,7 @@
         const int n=nrhw_h*NR_DF+p;
         for(int m=0;m<NR_MF;++m) NR_MGA(m) {
             NR_FRAG_B yr;
-            NR_LOAD_B(yr,lds_x, NR_LXB_ uint(m*NR_CF+n)*256u+NR_OPQ(80u),16u);
+            NR_LDS_LOAD_B(yr,lds_x, NR_LXB_ uint(m*NR_CF+n)*256u+NR_OPQ(80u),16u);
             for(int c=0;c<8;c+=2) {
                 const uint off=pc.ars_off+uint(n)*16u+NR_ROW(c);
 #if NR_RESIDUAL_F32
@@ -2725,7 +2725,7 @@
     for(int k=0;k<NR_CF;++k) {
         NR_FRAG_B ctx[NR_MF];
         for(int m=0;m<NR_MF;++m)
-            NR_LOAD_B(ctx[m],lds_y, NR_LXB_ uint(m*NR_CF+k)*256u+NR_OPQ(64u),16u);
+            NR_LDS_LOAD_B(ctx[m],lds_y, NR_LXB_ uint(m*NR_CF+k)*256u+NR_OPQ(64u),16u);
         NR_OPA wf0,wf1;
         NR_WEIGHT_PAIR(wf0,wf1,pc.op_off,uint(nrhw_h*NR_DF),uint(k),uint(NR_CF))
         for(int m=0;m<NR_MF;++m) NR_MGA(m) NR_MMA(nr_project_acc[0][m],wf0,ctx[m]);
@@ -2743,7 +2743,7 @@
         // attention.
         NR_FRAG_B yqr[NR_MF];
         for (int m = 0; m < NR_MF; ++m)
-            NR_LOAD_B(yqr[m], lds_x, NR_LXB_
+            NR_LDS_LOAD_B(yqr[m], lds_x, NR_LXB_
                       uint(m * NR_CF + n) * 256u + NR_OPQ(80u), 16u);
 #else
 #if NR_IO_WMMA
@@ -2793,7 +2793,7 @@
 #if NR_HWAVES
             NR_FRAG_B cqk[NR_MF];
             for (int m = 0; m < NR_MF; ++m)
-                NR_LOAD_B(cqk[m], lds_y, NR_LXB_
+                NR_LDS_LOAD_B(cqk[m], lds_y, NR_LXB_
                           uint(m * NR_CF + k) * 256u + NR_OPQ(64u + uint(nn)), 16u);
 #define NR_CQ(m, k) cqk[m]
 #else
@@ -3091,8 +3091,8 @@
                               + uint(2*int(q&1u) + int((lane%4u)/2u));
                 const uint cc = 4u*(lane&1u) + 2u*((lane>>2u)&1u);   // first component of the pair
 #if NR_HWAVES
-                lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc)] = q0.x;
-                lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc + 1u)] = q0.y;
+                lds_x[NR_LXB_ uint(n)*256u + NR_LDS_INDEX(lp, NR_ROW(cc))] = q0.x;
+                lds_x[NR_LXB_ uint(n)*256u + NR_LDS_INDEX(lp, NR_ROW(cc + 1u))] = q0.y;
 #else
                 lds_v[lp*uint(NR_C) + uint(n)*16u + NR_ROW(cc)] = q0.x;
                 lds_v[lp*uint(NR_C) + uint(n)*16u + NR_ROW(cc + 1u)] = q0.y;
@@ -3110,7 +3110,7 @@
                 const uint cc = 4u*(lane&1u);                        // first component of the four
 #if NR_HWAVES
                 for (int c=0;c<4;++c)
-                    lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc + uint(c))] = pooled[0][c];
+                    lds_x[NR_LXB_ uint(n)*256u + NR_LDS_INDEX(lp, NR_ROW(cc + uint(c)))] = pooled[0][c];
 #else
                 for (int c=0;c<4;++c)
                     lds_v[lp*uint(NR_C) + uint(n)*16u + NR_ROW(cc + uint(c))] = pooled[0][c];
@@ -3126,7 +3126,7 @@
                               + uint(2*int(q&1u) + int((lane%4u)/2u));
 #if NR_HWAVES
                 for (int c=0;c<8;++c)
-                    lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(c)] = pooled[c/4][c%4];
+                    lds_x[NR_LXB_ uint(n)*256u + NR_LDS_INDEX(lp, NR_ROW(c))] = pooled[c/4][c%4];
 #else
                 for (int c=0;c<8;++c)
                     lds_v[lp*uint(NR_C) + uint(n)*16u + NR_ROW(c)] = pooled[c/4][c%4];
@@ -3259,7 +3259,7 @@
                 NR_LOAD_A(wf, NR_WARENA, pc.ds_w_off + uint(of * NR_CF + kf) * 256u, 16u);
 #if NR_HWAVES
                 NR_FRAG_B dsbk;
-                NR_LOAD_B(dsbk, lds_x, NR_LXB_ uint(kf) * 256u + NR_OPQ(96u), 16u);
+                NR_LDS_LOAD_B(dsbk, lds_x, NR_LXB_ uint(kf) * 256u + NR_OPQ(96u), 16u);
                 NR_MMA(acc, wf, dsbk);
 #else
                 NR_MMA(acc, wf, dsb[kf]);

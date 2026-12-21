@@ -32,6 +32,9 @@ struct TemporalSettings {
     bool network_history = true;
     bool network_history_fast = true;
     bool fused_history = true;
+    bool shadow_residual = false;
+    bool noise_aware_history = false;
+    bool dark_exposure_guard = false;
     bool native_history_filter = false;
     bool native_motion_sampling = false;
     bool force_depth_capture = false;

@@ -94,11 +94,10 @@ local package checksum, component provenance, defaults and remaining limits.
 
 ## Silver Ultra Wide optimization
 
-Wide uses streamed MLP scheduling with byte-identical output to the original
-Wide. `--silver-ultra wide-budget` additionally reduces only the persistent
-C64 decoder MLP. The measured quality budget is a loss of at most 3 dB to the
-same NVIDIA reference, not PSNR between two variants. See
-[timings, quality and local shader updates](docs/SILVER-WIDE-BOUNDED.md).
+Choose `--silver-ultra wide-uniform`, `wide-compact` or `wide-stripe` for
+the new Wide variants. Try Stripe at 720p and Compact at 1080p or higher.
+Budget is retired from the release package. See [measurements and Temporal
+profiles](docs/Z1E-011-8-RELEASE.md).
 
 ### New Silver Ultra Performance shaders
 

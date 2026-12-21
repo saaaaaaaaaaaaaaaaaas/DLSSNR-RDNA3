@@ -3148,7 +3148,10 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         const auto& cfg=c.temporal;
         const bool network=cfg.network_history && impl_->network_history_supported && passes==1;
         const bool fast=network && cfg.network_history_fast && cfg.history_frames>=2 && impl_->fast_history_supported;
-        const uint32_t options=(uint32_t(cfg.blend_histories)<<4) |
+        const uint32_t options=uint32_t(cfg.noise_aware_history) |
+            (uint32_t(cfg.shadow_residual)<<1) |
+            (uint32_t(cfg.dark_exposure_guard)<<19) |
+            (uint32_t(cfg.blend_histories)<<4) |
             (uint32_t(cfg.motion_refinement)<<8) |
             (uint32_t(cfg.multi_scale)<<11) |
             (network && cfg.native_history_filter ? SeamlessHistory::native_filter : 0u) |

@@ -78,6 +78,9 @@ void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::st
         else if(key=="gputiming") t.gpu_timing=*b;
         else if(key=="blendhistories") t.blend_histories=*b;
         else if(key=="motionrefinement") t.motion_refinement=*b;
+        else if(key=="shadowresidual") t.shadow_residual=*b;
+        else if(key=="noiseawarehistory") t.noise_aware_history=*b;
+        else if(key=="darkexposureguard") t.dark_exposure_guard=*b;
         else if(key=="nativehistoryfilter") t.native_history_filter=*b;
         else if(key=="nativemotionsampling") t.native_motion_sampling=*b;
         else if(key=="forcedepthcapture") t.force_depth_capture=*b;
@@ -2042,6 +2045,12 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "NetworkHistoryFast = %d\n"
         "; Fold network history into Temporal with NetworkHistoryFast and two previous histories.\n"
         "FusedHistory = %d\n"
+        "; Transfer a bounded additive lighting correction near black.\n"
+        "ShadowResidual = %d\n"
+        "; Tolerate small RGB noise near black. Test with Shadow residual.\n"
+        "NoiseAwareHistory = %d\n"
+        "; Limit exposure swings from small changes in dark input pixels.\n"
+        "DarkExposureGuard = %d\n"
         "; Use the five-tap Catmull-Rom filter on full frames with NetworkHistory.\n"
         "NativeHistoryFilter = %d\n"
         "; Use nearest motion vectors when resizing the game motion buffer for Temporal.\n"
@@ -2058,6 +2067,9 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         int(t.enabled),t.interval,double(t.depth),double(t.color),int(t.hole_fill),int(t.confidence),int(t.gpu_timing),
         int(t.blend_histories),
         int(t.motion_refinement),int(t.multi_scale),int(t.network_history),int(t.network_history_fast),int(t.fused_history),
+        int(t.shadow_residual),
+        int(t.noise_aware_history),
+        int(t.dark_exposure_guard),
         int(t.native_history_filter),int(t.native_motion_sampling),int(t.force_depth_capture),int(t.native_depth_selection),
         t.history_frames,int(t.optical_flow_lite),t.optical_flow_resolution);
 }

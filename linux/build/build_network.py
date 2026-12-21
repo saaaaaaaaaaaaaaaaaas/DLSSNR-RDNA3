@@ -39,9 +39,12 @@ rounding sites in those pipelines. It inherits the exact Z1 scheduling profile.
 --ultra-mlp-divisor 2/4/8 (RDNA3 Silver Ultra only) additionally prunes each multi-head
 MLP hidden prefix at fixed physical weight strides. It changes the network, preserves
 the input/output/attention paths and writes a separate speed-candidate.json marker.
---ultra-wide-speed [exact|budget] streams the complete Wide MLP. Exact retains
-all products; budget additionally keeps two of eight hidden fragments only in
-the persistent C64 decoder. Both modes preserve existing packed weight layouts.
+--ultra-wide-speed [exact|uniform|compact|stripe|budget] streams the Wide MLP. Exact, uniform,
+compact and stripe retain all products. Uniform broadcasts wave IDs in persistent C128
+and C256 encoder and decoder kernels. Compact adds a single QKV projection body for INT4
+attention to reduce register spills while retaining boundary handling.
+Stripe adds a four-channel LDS layout to C256 and decoder C128. Budget keeps two of eight hidden
+fragments in the persistent C64 decoder. All preserve packed weight layouts.
 """
 import argparse
 import json
@@ -133,8 +136,8 @@ def main():
     ap.add_argument('--ultra-f16-widths', type=int, choices=(64,128,256), nargs='+', default=[])
     ap.add_argument('--ultra-mlp-divisor', type=int, choices=(1,2,4,8), default=1,
                     help='opt-in Silver Ultra approximation: reduce multi-head hidden width; original packed strides stay intact')
-    ap.add_argument('--ultra-wide-speed', choices=('exact','budget'), nargs='?', const='exact',
-                    help='stream Silver Ultra Wide; budget additionally reduces only the C64 decoder MLP')
+    ap.add_argument('--ultra-wide-speed', choices=('exact','budget','uniform','compact','stripe'), nargs='?', const='exact',
+                    help='stream Silver Ultra Wide; uniform scalarizes wave IDs, compact also reduces attention spills, stripe adds LDS tiling, budget reduces the C64 decoder MLP')
     ap.add_argument('--optimized', action='store_true')
     ap.add_argument('--experimental', action='store_true')
     ap.add_argument('--profile', choices=PROFILES,
@@ -192,8 +195,24 @@ def main():
             if a.ultra_mlp_divisor == 8 and 'NR_SWI4=1' not in entry['defines']:
                 entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_EXPAND_GROUP=')]
                 entry['defines'].append('NR_EXPAND_GROUP=2')
+        if (a.ultra_wide_speed in ('compact', 'stripe') and entry['source'] == 'attn.comp'
+                and 'NR_ATTN_I4=1' in entry['defines']):
+            # Use the general QKV path with boundary checks in the epilogue
+            # instead of duplicating projections. Keep constant-head softmax.
+            entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_ATTN_EDGE=')]
+            entry['defines'].append('NR_ATTN_EDGE=0')
         if a.ultra_wide_speed and entry['source'] == 'fswin_t.comp' and any(f'NR_C={w}' in entry['defines'] for w in (64,128,256)):
             entry['defines'].append('NR_MLP_STREAM=1')
+            # These persistent kernels use one 32-lane subgroup per wave.
+            # Share its ID across lanes without changing any matrix operations.
+            if (a.ultra_wide_speed in ('uniform', 'compact', 'stripe') and 'NR_PERSIST=1' in entry['defines']
+                    and ('NR_PERSIST_UPS=1' in entry['defines'] or 'NR_PERSIST_DS=1' in entry['defines'])
+                    and 'NR_C=64' not in entry['defines']):
+                entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_WAVE_UNIFORM=')]
+                entry['defines'].append('NR_WAVE_UNIFORM=1')
+                if a.ultra_wide_speed == 'stripe' and ('NR_C=256' in entry['defines']
+                        or ('NR_C=128' in entry['defines'] and 'NR_PERSIST_UPS=1' in entry['defines'])):
+                    entry['defines'].append('NR_LDS_STRIPE=1')
             if a.ultra_wide_speed == 'budget' and 'NR_C=64' in entry['defines'] and 'NR_PERSIST_UPS=1' in entry['defines']:
                 entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_EXPAND_GROUP=')]
                 entry['defines'] += ['NR_EXPAND_GROUP=2', 'NR_MLP_DIVISOR=4']

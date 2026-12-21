@@ -1,0 +1,22 @@
+{
+  "compact": {
+    "g_attn4.spv": "672775cafe47e259c5c5dbc7253f1355d3c489566b69d2c924f052640d3f4e90",
+    "g_fswinpds128.spv": "23ac7c4687b029b15362b09561a831552f3def90a410da03472d3c197c9e4afb",
+    "g_fswinpds256.spv": "b24effd75a11d8d4b7d3bc5e9b9fbdf5d5c16876ab667227dc9e319286740206",
+    "g_fswinpup128.spv": "fabbd40a03e7277ba723542da128ff791dc7f2ec3cf1bb249ee2feb56f90ed65",
+    "g_fswinpup256.spv": "ef2fc4f993261d33108a0b8b786ef232e5175e0f0cc0420b56ffccad6fcfe71c"
+  },
+  "stripe": {
+    "g_attn4.spv": "672775cafe47e259c5c5dbc7253f1355d3c489566b69d2c924f052640d3f4e90",
+    "g_fswinpds128.spv": "23ac7c4687b029b15362b09561a831552f3def90a410da03472d3c197c9e4afb",
+    "g_fswinpds256.spv": "bc2dc16cac7c5265919bdce6bde6be47f60efab6dd46d9e926df5a7f17c7a8be",
+    "g_fswinpup128.spv": "eae37e72cf6c1f23517937073e0de344d0336be26d2da1c4ae9d8ff684b76c01",
+    "g_fswinpup256.spv": "99b5d5e5035e4f218406e78981bd46698da50370fbcb0baf91ba112f490b913f"
+  },
+  "uniform": {
+    "g_fswinpds128.spv": "23ac7c4687b029b15362b09561a831552f3def90a410da03472d3c197c9e4afb",
+    "g_fswinpds256.spv": "b24effd75a11d8d4b7d3bc5e9b9fbdf5d5c16876ab667227dc9e319286740206",
+    "g_fswinpup128.spv": "fabbd40a03e7277ba723542da128ff791dc7f2ec3cf1bb249ee2feb56f90ed65",
+    "g_fswinpup256.spv": "ef2fc4f993261d33108a0b8b786ef232e5175e0f0cc0420b56ffccad6fcfe71c"
+  }
+}

@@ -1239,7 +1239,7 @@ inline void draw_optimized_layers_combo(nr::ini_edit::Ini& ini, const nr::contro
 
 inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shared* s, const NetworkOptions& o) {
 #if NR_ARCH_RDNA3
-    if(section("Seamless temporal NR")) {
+    if(section("Temporal Reconstruction")) {
         ini_flag(ini,"Enable temporal reconstruction","Temporal","Enabled","1",
                  "Runs full NR at a fixed interval of real frames. Reconstructs its enhancement on other frames without waiting for future frames. Camera movement never adds an inference.");
         static int interval=std::clamp(std::atoi(ini.get("Temporal","Interval","2").c_str()),2,4);
@@ -1278,6 +1278,12 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
                  "Requires Network history across skips and two previous histories. Reuses three full-size images. Saves one copy with FP16 history and two with FP32.");
         ini_flag(ini,"Fuse network history (experimental)","Temporal","FusedHistory","1",
                  "Requires both network history switches and two previous histories. FP32 history keeps a separate pass on full frames.");
+        ini_flag(ini,"Shadow residual","Temporal","ShadowResidual","0",
+                 "Transfer a bounded additive lighting correction near black.");
+        ini_flag(ini,"Noise-aware history","Temporal","NoiseAwareHistory","0",
+                 "Tolerate small RGB noise near black. Test with Shadow residual.");
+        ini_flag(ini,"Dark exposure guard","Temporal","DarkExposureGuard","0",
+                 "Limit exposure swings from small changes in dark input pixels.");
         ini_flag(ini,"Native history filter","Temporal","NativeHistoryFilter","0",
                  "Use the five-tap Catmull-Rom filter on full frames with NetworkHistory.");
         ini_flag(ini,"Native motion sampling","Temporal","NativeMotionSampling","0",

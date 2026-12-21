@@ -72,6 +72,7 @@ layout(push_constant) uniform Push {
 #endif
 } pc;
 
+const uint DARK_EXPOSURE_GUARD=1u<<19;
 const uint ADAPTIVE_CHROMA=1u, HYBRID_LIGHTING=2u, PHASE_CORRECTION=4u,
            ADAPTIVE_FILL=8u, BLEND_HISTORIES=16u;
 const uint DETAIL=32u, REACTIVE=64u, CLIP_EDIT=128u, REFINE=256u, RECOVERY=512u,
@@ -135,15 +136,23 @@ vec3 lit_color(vec3 base,vec3 gain) {
     }
     return base+max(base,vec3(kFloor))*(exp2(clamp(gain,vec3(-16),vec3(16)))-1);
 }
+// Use the same dark signal floor for detail scaling and rejection. Fade
+// back to the original ratio above shadows. Leave the NR gain itself intact.
+float exposure_floor(vec3 a,vec3 b) {
+    if(!enabled(DARK_EXPOSURE_GUARD)) return kFloor;
+    return mix(0.025,kFloor,smoothstep(0.06,0.15,max(luma(a),luma(b))));
+}
 float exposure_ratio(vec3 current,vec3 previous) {
-    return clamp((luma(current)+kFloor)/(luma(previous)+kFloor),0.125,8.0);
+    float bias=exposure_floor(current,previous);
+    return clamp((luma(current)+bias)/(luma(previous)+bias),0.125,8.0);
 }
 #include "include/seamless/quality.glsl"
 float input_change(ivec2 p,vec3 c) {
     vec2 q=vec2(p)+vector_at(p);
     if(any(isnan(q))||any(isinf(q))||!inside(q)) return 3;
     vec3 old=texelFetch(previous_guide,bounded(ivec2(round(q))),0).rgb;
-    return abs(log2((luma(c)+kFloor)/(luma(old)+kFloor)));
+    float bias=exposure_floor(c,old);
+    return abs(log2((luma(c)+bias)/(luma(old)+bias)));
 }
 void empty_projection(ivec2 p) {
     imageStore(projected,p,vec4(0));imageStore(projected_tone,p,vec4(0));
@@ -169,7 +178,8 @@ void reproject(ivec2 p) {
         if(!finite3(low.rgb)||!finite3(a.rgb)) wt=0;
         // A brightness change alone does not reject the lighting field. Fine
         // detail is exposure-adjusted, then loses trust on strong shading changes.
-        float change=abs(log2((luma(c)+kFloor)/(luma(g.rgb)+kFloor)));
+        float bias=exposure_floor(c,g.rgb);
+        float change=abs(log2((luma(c)+bias)/(luma(g.rgb)+bias)));
         float wd=bil*surface*clamp(e.a,0,1)*(1-smoothstep(1.0,3.0,change));
         if(!finite3(e.rgb)) wd=0;
         detail+=wd*e.rgb*exposure_ratio(c,g.rgb);dw+=wd;

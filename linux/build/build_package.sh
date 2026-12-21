@@ -412,7 +412,9 @@ if [[ "$arch" == x86_64 || "$arch" == i686 ]]; then
         mkdir -p "$i4/silver-ultra-variants"
         cp -r -- "$out/int4/parts/silver-conservative" "$i4/silver-ultra-variants/conservative"
         cp -r -- "$out/int4/parts/silver-wide" "$i4/silver-ultra-variants/wide"
-        cp -r -- "$out/int4/parts/silver-wide-budget" "$i4/silver-ultra-variants/wide-budget"
+        for mode in uniform compact stripe; do
+            cp -r -- "$out/int4/parts/silver-wide-$mode" "$i4/silver-ultra-variants/wide-$mode"
+        done
         cp -r -- "$out/int4/parts/silver-maximum" "$i4/silver-ultra-variants/maximum"
     fi
     # CC_SMALL_FP8_OPTIMIZED's int4 layers (Ultra Performance): dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra and the SHA-256

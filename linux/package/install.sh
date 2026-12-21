@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DLSSNR-AMD-Vulkan installer (Linux)
 #
-#   bash install.sh <folder with the game's exe> [route] [--model <network>] [--silver-ultra stock|conservative|wide|wide-budget|maximum] [--renodx | --no-renodx | --wilsjo2]
+#   bash install.sh <folder with the game's exe> [route] [--model <network>] [--silver-ultra stock|conservative|wide|wide-uniform|wide-compact|wide-stripe|maximum] [--renodx | --no-renodx | --wilsjo2]
 #                   [--dll <nvngx_dlssnr.dll or .zip>] [--lumenite [<LumeniteFX zip>] | --no-lumenite]
 #
 # Unreal Engine games: the folder is <project>/Binaries/Win64 (the *-Shipping.exe), not the top folder with the launcher exe.
@@ -86,8 +86,8 @@ while [[ $# -gt 0 ]]; do
                 *) echo "--model takes CC_SMALL_FP8, CC_SMALL_FP8_EXPERIMENTAL, CC_SMALL_FP8_OPTIMIZED, CC_SILVER_AARDWOLD or CC_SILVER_AARDWOLD_OPTIMIZED" >&2
                    exit 1;; esac;;
         --renodx) renodx=1; shift;;
-        --silver-ultra) silver_ultra=${2:?--silver-ultra needs stock, conservative, wide, wide-budget or maximum}; shift 2
-            case "$silver_ultra" in stock|conservative|wide|wide-budget|maximum) ;; *) echo 'invalid --silver-ultra choice' >&2; exit 1;; esac;;
+        --silver-ultra) silver_ultra=${2:?--silver-ultra needs stock, conservative, wide, wide-uniform, wide-compact, wide-stripe or maximum}; shift 2
+            case "$silver_ultra" in stock|conservative|wide|wide-uniform|wide-compact|wide-stripe|maximum) ;; *) echo 'invalid --silver-ultra choice' >&2; exit 1;; esac;;
         --lumenite) lumenite=1
             if [[ $# -gt 1 && "$2" == *.zip ]]; then lumenite_zip=$2; shift; fi
             shift;;
@@ -154,9 +154,11 @@ if [[ -d "$here/int4/silver-ultra-variants" && "$route" != remove && "$route" !=
         echo '  1) No change (default)'
         echo '  2) Conservative: around 2.5% faster, 0.15 dB lower PSNR than stock Ultra'
         echo '  3) Wide: optimized MLP scheduling; same image as the original Wide'
-        echo '  4) Budget: faster C64 decoder; changes the image (see PSNR report)'
-        read -r -p '1-4 [1]: ' pick || pick=
-        case "${pick:-1}" in 1) ;; 2) silver_ultra=conservative;; 3) silver_ultra=wide;; 4) silver_ultra=wide-budget;; *) echo 'invalid choice' >&2; exit 1;; esac
+        echo '  4) Wide Uniform - wave ID sharing'
+        echo '  5) Wide Compact - Uniform plus lower attention scratch usage'
+        echo '  6) Wide Stripe - faster than Compact at 720p, slower at 1080p in testing'
+        read -r -p '1-6 [1]: ' pick || pick=
+        case "${pick:-1}" in 1) ;; 2) silver_ultra=conservative;; 3) silver_ultra=wide;; 4) silver_ultra=wide-uniform;; 5) silver_ultra=wide-compact;; 6) silver_ultra=wide-stripe;; *) echo 'invalid choice' >&2; exit 1;; esac
     fi
 fi
 silver_ultra=${silver_ultra:-stock}

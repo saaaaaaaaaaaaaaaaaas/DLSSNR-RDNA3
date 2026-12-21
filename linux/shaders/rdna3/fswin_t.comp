@@ -2854,6 +2854,32 @@ shared float nr_bl[NR_WIN * NR_WIN];
 #define NR_WKB
 #define NR_BODY_BARRIER() barrier()
 #endif
+// The persistent Wide kernels exchange 16x16 FP16 tiles through LDS.
+// Keep each four-channel group contiguous across tokens (64 FP16 values per
+// group). Wave32 operand lanes read all 16 channels, accumulator lanes
+// write alternating rows. Packed INT4 records use a separate layout.
+#ifndef NR_LDS_STRIPE
+#define NR_LDS_STRIPE 0
+#endif
+#if NR_LDS_STRIPE
+#if NR_WPW > 1 || !NR_HWAVES || !NR_V_REGS || !NR_PERSIST || !(NR_PERSIST_UPS || NR_PERSIST_DS)
+#error "Striped LDS requires persistent head-split Wide kernels with register V"
+#endif
+#define NR_LDS_INDEX(t,c) (t)*4u + ((c)%4u) + ((c)/4u)*64u
+#define NR_LDS_LOAD_B(f,a,b,stride) \
+    for (uint sw = 0u; sw < 16u; sw++) \
+        f[sw] = a[(b) + NR_LDS_INDEX(lane & 15u, sw)]
+#define NR_LDS_LOAD_A NR_LDS_LOAD_B
+#define NR_LDS_STORE_ACC_COL(f,a,b,stride) \
+    for (uint sw = 0u; sw < 8u; sw++) \
+        a[(b) + NR_LDS_INDEX(lane & 15u, NR_ROW(sw))] = f[sw]
+#else
+#define NR_LDS_INDEX(t,c) (t)*16u + c
+#define NR_LDS_LOAD_A NR_LOAD_A
+#define NR_LDS_LOAD_B NR_LOAD_B
+#define NR_LDS_STORE_ACC_COL NR_STORE_ACC_COL
+#endif
+
 #if NR_WPW > 1
 void nr_wpw_window() {
 #else

@@ -17,7 +17,7 @@ int main() {
     }
 #endif
     assert(t.history_frames==2&&!t.optical_flow_lite&&t.optical_flow_resolution==50);
-    for(unsigned mask=0;mask<1024;mask++) for(int histories:{1,2})for(bool flow:{false,true})for(int resolution:{25,50,100}) {
+    for(unsigned mask=0;mask<8192;mask++) for(int histories:{1,2})for(bool flow:{false,true})for(int resolution:{25,50,100}) {
         t.history_frames=histories;t.optical_flow_lite=flow;t.optical_flow_resolution=resolution;
         t.network_history=bool(mask&1);
         t.network_history_fast=bool(mask&2);
@@ -25,6 +25,9 @@ int main() {
         t.blend_histories=bool(mask&8);
         t.motion_refinement=bool(mask&16);
         t.multi_scale=bool(mask&32);
+        t.shadow_residual=bool(mask&1024);
+        t.noise_aware_history=bool(mask&2048);
+        t.dark_exposure_guard=bool(mask&4096);
         t.native_history_filter=bool(mask&64);
         t.native_motion_sampling=bool(mask&128);
         t.force_depth_capture=bool(mask&256);
@@ -33,6 +36,9 @@ int main() {
         nr::pe::PreprocessConfig parsed;assert(nr::pe::parse_preprocess_file("temporal-roundtrip.ini",parsed));
         assert(parsed.temporal.blend_histories==t.blend_histories);
         assert(parsed.temporal.motion_refinement==t.motion_refinement);
+        assert(parsed.temporal.shadow_residual==t.shadow_residual);
+        assert(parsed.temporal.noise_aware_history==t.noise_aware_history);
+        assert(parsed.temporal.dark_exposure_guard==t.dark_exposure_guard);
         assert(parsed.temporal.native_history_filter==t.native_history_filter);
         assert(parsed.temporal.native_motion_sampling==t.native_motion_sampling);
         assert(parsed.temporal.force_depth_capture==t.force_depth_capture);
@@ -49,5 +55,5 @@ int main() {
     nr::pe::parse_temporal_key(t,"opticalflowresolution","NaN");assert(t.optical_flow_resolution==50);
     nr::pe::parse_temporal_key(t,"opticalflowlite","yes");assert(t.optical_flow_lite);
     nr::pe::parse_temporal_key(t,"opticalflowlite","false");assert(!t.optical_flow_lite);
-    std::remove("temporal-roundtrip.ini");puts("Temporal INI parser/writer: all 12288 combinations and invalid values passed");
+    std::remove("temporal-roundtrip.ini");puts("Temporal INI parser/writer: all 98304 combinations and invalid values passed");
 }
