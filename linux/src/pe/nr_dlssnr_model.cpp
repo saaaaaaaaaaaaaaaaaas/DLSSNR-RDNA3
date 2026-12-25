@@ -188,6 +188,11 @@ void reuse_now(nr::Controls& c) {
     const auto& ini = ini_config();
 #if NR_ARCH_RDNA3
     c.temporal=ini.temporal;
+    if(c.temporal.fg_mode==2) {
+        const auto fg=nr::pe::control::presentation_facts().snapshot(GetTickCount64()).fg;
+        c.temporal.fg_mode=fg.state==nr::control::FgState::On && fg.source==nr::control::FgSource::XeSSMFG ? 1 : 0;
+        c.temporal.fg_strength*=float(std::clamp((fg.multiplier-1.0)/3.0,0.0,1.0));
+    }
     c.reuse_every=ini.temporal.enabled?ini.temporal.interval:0;
 #else
     c.reuse_every = ini.reuse_every;

@@ -69,6 +69,8 @@ void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::st
         const int r=nr::parse_integer<int>(value,t.optical_flow_resolution);
         t.optical_flow_resolution=r<=25?25:r<=50?50:100;
     }
+    else if(key=="fgmode") t.fg_mode=std::clamp(nr::parse_integer<int>(value,t.fg_mode),0,2);
+    else if(key=="fgstabilitystrength") t.fg_strength=number(value,0,1,t.fg_strength);
     else if(key=="depthtolerance") t.depth=number(value,0,1,t.depth);
     else if(key=="colortolerance") t.color=number(value,0.001f,1,t.color);
     else if(auto b=parse_bool(value)) {
@@ -80,6 +82,10 @@ void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::st
         else if(key=="motionrefinement") t.motion_refinement=*b;
         else if(key=="shadowresidual") t.shadow_residual=*b;
         else if(key=="noiseawarehistory") t.noise_aware_history=*b;
+        else if(key=="detailcontinuity") t.detail_continuity=*b;
+        else if(key=="adaptivenrtransition") t.adaptive_nr_transition=*b;
+        else if(key=="disocclusionprotection") t.disocclusion_protection=*b;
+        else if(key=="temporalprediction") t.temporal_prediction=*b;
         else if(key=="darkexposureguard") t.dark_exposure_guard=*b;
         else if(key=="nativehistoryfilter") t.native_history_filter=*b;
         else if(key=="nativemotionsampling") t.native_motion_sampling=*b;
@@ -2051,6 +2057,14 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "NoiseAwareHistory = %d\n"
         "; Limit exposure swings from small changes in dark input pixels.\n"
         "DarkExposureGuard = %d\n"
+        "; Fixed cadence. 0 off, 1 manual, 2 automatic XeSS MFG (OptiScaler NGX provider).\n"
+        "FGMode = %d\n"
+        "FGStabilityStrength = %.6f\n"
+        "DetailContinuity = %d\n"
+        "AdaptiveNRTransition = %d\n"
+        "DisocclusionProtection = %d\n"
+        "TemporalPrediction = %d\n"
+
         "; Use the five-tap Catmull-Rom filter on full frames with NetworkHistory.\n"
         "NativeHistoryFilter = %d\n"
         "; Use nearest motion vectors when resizing the game motion buffer for Temporal.\n"
@@ -2069,7 +2083,8 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         int(t.motion_refinement),int(t.multi_scale),int(t.network_history),int(t.network_history_fast),int(t.fused_history),
         int(t.shadow_residual),
         int(t.noise_aware_history),
-        int(t.dark_exposure_guard),
+        int(t.dark_exposure_guard),t.fg_mode,double(t.fg_strength),
+        int(t.detail_continuity),int(t.adaptive_nr_transition),int(t.disocclusion_protection),int(t.temporal_prediction),
         int(t.native_history_filter),int(t.native_motion_sampling),int(t.force_depth_capture),int(t.native_depth_selection),
         t.history_frames,int(t.optical_flow_lite),t.optical_flow_resolution);
 }

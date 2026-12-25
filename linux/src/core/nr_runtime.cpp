@@ -3158,7 +3158,17 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         const auto& cfg=c.temporal;
         const bool network=cfg.network_history && impl_->network_history_supported && passes==1;
         const bool fast=network && cfg.network_history_fast && cfg.history_frames>=2 && impl_->fast_history_supported;
-        const uint32_t options=uint32_t(cfg.noise_aware_history) |
+        // Pack display-only controls into the existing options word. The interval
+        // is read by prediction only and never changes the inference schedule.
+        const uint32_t effects =
+            (uint32_t(cfg.detail_continuity)<<20) |
+            (uint32_t(cfg.adaptive_nr_transition)<<21) |
+            (uint32_t(cfg.disocclusion_protection)<<22) |
+            (uint32_t(cfg.temporal_prediction)<<23);
+        const uint32_t strength=uint32_t(std::clamp(cfg.fg_strength,0.f,1.f)*63.f+0.5f);
+        const uint32_t display=cfg.fg_mode==1 && effects && strength ?
+            effects | (strength<<24) | (uint32_t(std::clamp(c.reuse_every,2,4)-2)<<30) : 0;
+        const uint32_t options=display | uint32_t(cfg.noise_aware_history) |
             (uint32_t(cfg.shadow_residual)<<1) |
             (uint32_t(cfg.dark_exposure_guard)<<19) |
             (uint32_t(cfg.blend_histories)<<4) |

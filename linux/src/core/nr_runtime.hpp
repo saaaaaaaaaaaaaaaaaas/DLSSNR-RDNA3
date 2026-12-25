@@ -35,6 +35,13 @@ struct TemporalSettings {
     bool shadow_residual = false;
     bool noise_aware_history = false;
     bool dark_exposure_guard = false;
+    int fg_mode = 0; // 1 manual, 2 automatic via the OptiScaler provider
+    float fg_strength = 0.65f;
+    bool detail_continuity = false;
+    bool adaptive_nr_transition = false;
+    bool disocclusion_protection = false;
+    bool temporal_prediction = false;
+
     bool native_history_filter = false;
     bool native_motion_sampling = false;
     bool force_depth_capture = false;

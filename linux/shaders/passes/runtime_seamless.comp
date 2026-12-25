@@ -234,6 +234,7 @@ vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance) {
     }
     variance=ws>1e-5?vs/ws:0;return ws>1e-5?sum/ws:vec3(0);
 }
+#include "include/seamless/fg.glsl"
 void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool full) {
     vec4 old=imageLoad(projected_tone,p),h=imageLoad(projected_statistics,p);
     bool trusted=pc.valid!=0u&&old.a>0.05;
@@ -256,9 +257,17 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
     response=max(response,smoothstep(0.04,0.25,sqrt(max(anchor.a,0))));
     float alpha=mix(mix(0.45,0.12,instability),0.85,response);
     alpha=trusted?max(alpha,1-old.a):1;
+    if(full&&trusted&&enabled(TRANSITION)) {
+        float agreement=(1-smoothstep(.05,.32,change))*smoothstep(.25,.9,old.a);
+        alpha*=1-.32*fg_strength()*agreement*smoothstep(.45,.85,alpha)*(1-smoothstep(.05,.32,abs(raw_l-h.x)));
+    }
     float margin=0.12+2*sqrt(max(anchor.a,0))+0.2*instability;
     vec3 carried=clamp(old.rgb,anchor.rgb-margin,anchor.rgb+margin);
     vec3 filtered=mix(carried,anchor.rgb,alpha);
+    if(!full&&trusted&&enabled(PREDICT)) {
+        if(pc.samples>=2u) filtered+=vec3(alpha*predict_gain(h,change,old.a,anchor.a));
+        raw_l=h.x;
+    }
     if(!finite3(filtered)) filtered=vec3(0);
     float tone_conf=full?detail_conf:old.a;
     imageStore(next_tone,p,vec4(filtered,clamp(tone_conf,0,1)));
@@ -348,6 +357,11 @@ void main() {
         vec4 d=imageLoad(next_residual,p),t=imageLoad(next_tone,p);
         // Fine-detail trust does not modulate the low-frequency lighting field.
         vec3 outc=lit_color(src.rgb,t.rgb)+d.rgb*smoothstep(0.1,0.9,d.a);
+        if(pc.age!=0u&&enabled(CONTINUITY)&&d.a>.1&&d.a<.9) {
+            // Restore lost detail contrast for a stable matching surface only.
+            float keep=smoothstep(.15,.65,d.a)*(1-smoothstep(.06,.28,input_change(p,src.rgb)));
+            outc+=d.rgb*(1-smoothstep(.1,.9,d.a))*keep*fg_strength();
+        }
         if(pc.valid!=0u && pc.age!=0u && enabled(DETAIL|RECOVERY)) {
             vec3 correction=recover_texture(p,src.rgb,d);
             if(enabled(REACTIVE)) correction*=reactive_weight(p,src.rgb);
@@ -373,6 +387,11 @@ void main() {
             float response=max(smoothstep(0.15,0.8,input_change(p,src.rgb)),smoothstep(2,8,length(vector_at(p))));
             float alpha=mix(max(0.35,1-0.65*old.a),0.95,response);
             if(enabled(REACTIVE)) alpha=mix(1.0,alpha,reactive_weight(p,src.rgb));
+            if(enabled(TRANSITION)) {
+                float delta=length(detail-old.rgb)/(luma(src.rgb)+.03);
+                float agree=smoothstep(.4,.95,old.a)*(1-smoothstep(.06,.32,input_change(p,src.rgb)));
+                alpha*=1-.4*fg_strength()*agree*smoothstep(.35,.95,alpha)*(1-smoothstep(.08,.4,delta));
+            }
             detail=mix(clamp(old.rgb,lo,hi),detail,alpha);
         }
         stabilize(p,src.rgb,a,detail,finite3(fresh)?1:0,true);
@@ -380,7 +399,14 @@ void main() {
         vec4 a=imageLoad(projected_target,p),low=imageLoad(projected_tone,p),d=imageLoad(projected,p);
         if(low.a<0.05) {
             a.rgb=pc.fill!=0u&&pc.valid!=0u?fill_tone(p,src.rgb,depth_at(p),a.a):vec3(0);
+            if(enabled(PROTECT)&&pc.fill!=0u&&pc.valid!=0u) {
+                vec4 donor=surface_gain(p,src.rgb,depth_at(p));
+                vec3 safe=clamp(donor.rgb,a.rgb-.065,a.rgb+.065);
+                a.rgb=mix(a.rgb,safe,donor.a*fg_strength());
+            }
             d=vec4(0);
+        } else if(enabled(PROTECT)&&d.a>0&&d.a<.95) {
+            d.a*=1-fg_strength()*silhouette(p,vector_at(p))*(1-smoothstep(.25,.95,d.a));
         }
         if(d.a>0.0) {
             if(enabled(REACTIVE)) d.a*=reactive_weight(p,src.rgb);

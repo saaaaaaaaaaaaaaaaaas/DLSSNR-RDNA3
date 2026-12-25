@@ -26,3 +26,21 @@ For dark scenes try profiles/balanced-dark.ini. ShadowResidual transfers
 a bounded lighting correction near black. NoiseAwareHistory tolerates
 small color fluctuations. DarkExposureGuard limits local exposure jumps.
 All three are optional and off by default. Check moving edges for trails.
+
+Optional stabilization before frame generation
+----------------------------------------------
+FGMode = 0 disables all four switches. Set 1 for a manual comparison with any
+provider or with generation off. Set 2 for automatic XeSS MFG via OptiScaler's
+NGX provider. Auto applies one third of FGStabilityStrength at x2, two thirds at
+x3 and the full value at x4 or higher. Missing or expired provider data disables
+the effects. FGStabilityStrength accepts 0..1 and defaults to 0.65.
+
+Enable individual switches in [Temporal]. All four default to 0.
+DetailContinuity preserves compatible texture when confidence drops.
+AdaptiveNRTransition smooths lighting and detail on a full NR refresh.
+DisocclusionProtection rejects uncertain detail at motion boundaries. Enable
+HoleFill to borrow compatible lighting for newly exposed surfaces.
+TemporalPrediction extends consistent log-luminance trends on skipped frames.
+It can increase error when lighting fluctuates. Test separately.
+
+None of these settings changes Interval or invokes extra NR evaluations.

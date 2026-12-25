@@ -1284,6 +1284,21 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
                  "Tolerate small RGB noise near black. Test with Shadow residual.");
         ini_flag(ini,"Dark exposure guard","Temporal","DarkExposureGuard","0",
                  "Limit exposure swings from small changes in dark input pixels.");
+        int fg_mode=std::clamp(std::atoi(ini.get("Temporal","FGMode","0").c_str()),0,2);
+        if(ImGui::Combo(tr("FG stability"),&fg_mode,"Off\0Manual\0Auto (OptiScaler XeSS MFG)\0"))
+            ini.set("Temporal","FGMode",std::to_string(fg_mode));
+        ImGui::BeginDisabled(!fg_mode);
+        static float strength=0.65f;
+        static bool editing_strength=false;
+        if(!editing_strength) strength=nr::parse_float(ini.get("Temporal","FGStabilityStrength","0.65"),0.65f);
+        ImGui::SliderFloat(tr("FG stability strength"),&strength,0.f,1.f,"%.2f");
+        editing_strength=ImGui::IsItemActive();
+        if(ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","FGStabilityStrength",std::to_string(strength));
+        ini_flag(ini,"Detail continuity","Temporal","DetailContinuity","0","Preserve fine texture on consistent reprojected surfaces.");
+        ini_flag(ini,"Adaptive NR transition","Temporal","AdaptiveNRTransition","0","Ease the return to full NR where history and input agree.");
+        ini_flag(ini,"Disocclusion protection","Temporal","DisocclusionProtection","0","Reject stale detail at moving silhouettes and fill lighting from compatible surfaces.");
+        ini_flag(ini,"Temporal prediction","Temporal","TemporalPrediction","0","Extrapolate bounded lighting changes from consecutive full passes.");
+        ImGui::EndDisabled();
         ini_flag(ini,"Native history filter","Temporal","NativeHistoryFilter","0",
                  "Use the five-tap Catmull-Rom filter on full frames with NetworkHistory.");
         ini_flag(ini,"Native motion sampling","Temporal","NativeMotionSampling","0",

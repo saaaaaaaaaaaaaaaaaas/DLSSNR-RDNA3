@@ -28,12 +28,23 @@ int main() {
         t.shadow_residual=bool(mask&1024);
         t.noise_aware_history=bool(mask&2048);
         t.dark_exposure_guard=bool(mask&4096);
+        t.fg_mode=mask%3;t.fg_strength=0.75f;
+        t.detail_continuity=bool(mask&1);
+        t.adaptive_nr_transition=bool(mask&2);
+        t.disocclusion_protection=bool(mask&4);
+        t.temporal_prediction=bool(mask&8);
+
         t.native_history_filter=bool(mask&64);
         t.native_motion_sampling=bool(mask&128);
         t.force_depth_capture=bool(mask&256);
         t.native_depth_selection=bool(mask&512);
         FILE* f=std::fopen("temporal-roundtrip.ini","w");assert(f);nr::pe::write_temporal(f,t);std::fclose(f);
         nr::pe::PreprocessConfig parsed;assert(nr::pe::parse_preprocess_file("temporal-roundtrip.ini",parsed));
+        assert(parsed.temporal.fg_mode==t.fg_mode&&parsed.temporal.fg_strength==t.fg_strength);
+        assert(parsed.temporal.detail_continuity==t.detail_continuity);
+        assert(parsed.temporal.adaptive_nr_transition==t.adaptive_nr_transition);
+        assert(parsed.temporal.disocclusion_protection==t.disocclusion_protection);
+        assert(parsed.temporal.temporal_prediction==t.temporal_prediction);
         assert(parsed.temporal.blend_histories==t.blend_histories);
         assert(parsed.temporal.motion_refinement==t.motion_refinement);
         assert(parsed.temporal.shadow_residual==t.shadow_residual);

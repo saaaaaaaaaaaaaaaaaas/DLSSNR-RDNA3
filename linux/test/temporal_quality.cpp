@@ -71,6 +71,30 @@ struct QualityTest: Test {
         frame(hist,flags,1,true);
         return error;
     }
+    // A slowly changing full-NR gain on a static surface. No true detail
+    // changes. A cut on a skipped frame must erase the predicted lighting.
+    float ramp(const char* shaders,int histories,bool prediction) {
+        const unsigned flags=prediction ? (1u<<23)|(41u<<24)|(1u<<30) : 0;
+        nr::SeamlessHistory hist;
+        hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
+        std::fill(mv.begin(),mv.end(),0);
+        std::fill(z.begin(),z.end(),.7f);
+        std::fill(src.begin(),src.end(),.3f);
+        float error=0;
+        for(unsigned i=0;i<12;i++) {
+            upload();
+            const float target=.3f*std::exp2(.005f*i);
+            if(i%3==0) {
+                auto fresh=src;
+                for(unsigned k=0;k<w*h;k++) for(unsigned ch=0;ch<3;ch++) fresh[4*k+ch]=target;
+                ctx.upload(answer,fresh.data(),fresh.size()*4);
+            }
+            frame(hist,flags,i%3);
+            if(i>=7&&i%3) error+=std::abs(output[0]-target);
+        }
+        frame(hist,flags,1,true);
+        return error/4;
+    }
     void benchmark(const char* shaders,unsigned flags) {
         nr::SeamlessHistory hist;
         hist.create(ctx,shaders,shown,answer,motion,depth,2,false,50,(flags&4)!=0,flags);
@@ -116,6 +140,11 @@ int main(int argc,char** argv) {
         return 0;
     }
     QualityTest t(97,65);
+    for(int histories:{1,2}) {
+        float before=t.ramp(argv[1],histories,false),after=t.ramp(argv[1],histories,true);
+        printf("Lighting ramp histories=%d MAE before=%g after=%g\n",histories,before,after);
+        assert(after<before);
+    }
     for(int histories:{1,2}) for(unsigned flag=32;flag<=2048;flag*=2) {
         float before=t.measure(argv[1],flag,0,histories),after=t.measure(argv[1],flag,flag,histories);
         printf("QUALITY histories=%d mask=%u error before=%g after=%g\n",histories,flag,before,after);fflush(stdout);

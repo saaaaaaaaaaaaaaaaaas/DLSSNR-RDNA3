@@ -104,6 +104,16 @@ int main(int argc, char** argv) try {
     frame.feature = 1;
     nr::Controls controls;
     controls.reuse_every = reuse_every;
+    if(const char* x=std::getenv("RUN_SEQUENCE_FG_EFFECTS")) {
+        auto& t=controls.temporal;
+        t.fg_mode=1;
+        const int mask=std::atoi(x);
+        t.detail_continuity=bool(mask&1);
+        t.adaptive_nr_transition=bool(mask&2);
+        t.disocclusion_protection=bool(mask&4);
+        t.temporal_prediction=bool(mask&8);
+        if(const char* s=std::getenv("RUN_SEQUENCE_FG_STRENGTH")) t.fg_strength=std::strtof(s,nullptr);
+    }
     if(std::getenv("RUN_SEQUENCE_QUALITY")) {
         auto& t=controls.temporal;
         t.blend_histories=t.motion_refinement=t.multi_scale=true;
