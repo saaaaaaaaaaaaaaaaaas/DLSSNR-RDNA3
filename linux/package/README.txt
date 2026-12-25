@@ -17,6 +17,10 @@ Install
 -------
     bash install.sh "/path/to/steamapps/common/<game folder>" --dll /path/to/nvngx_dlssnr_2026_10_16.zip
 
+For the optiscaler route, use --optiscaler-dll version.dll to select a different
+loader name. Supported names are dxgi.dll, winmm.dll, version.dll, dbghelp.dll,
+d3d12.dll, wininet.dll and winhttp.dll. Use the Steam override printed by the installer.
+
 The folder is the one that holds the game's exe (the one that actually runs - for Unreal Engine
 games it is <project>/Binaries/Win64, not the top folder with the launcher). The script lists
 the routes; you can also name one after the folder:

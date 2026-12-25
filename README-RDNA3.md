@@ -6,7 +6,12 @@ release with `bash linux/build/build_z1e_release.sh`. The entry point and this
 branch's CI accept RDNA3/x86_64/Turbo only; RDNA4 and Fast are not built.
 See [release instructions and checks](docs/RDNA3-Z1E-RELEASE.md).
 
-This local branch includes upstream **v0.1.1-alpha + alpha-hotfix** (`9419050`):
+**v0.1.2-z1e.8** ports Proton and DXVK interop fixes, ReShade 6.9.1,
+OptiScaler DLL selection and shader build improvements from upstream
+`561258f`. It retains the RDNA3 INT4 layer, Silver Ultra profiles and Temporal
+history. See the [port notes and ViT measurements](docs/RDNA3-PORT-0.1.2.md).
+
+Features retained from **v0.1.1-alpha + alpha-hotfix** (`9419050`) include
 RenoDX Peripheral compression, four frame-reuse modes, Anti-Latency, Even frame
 pacing, Streamline/NR Control and format fixes. Our causal temporal NR remains
 the default and runs separately from upstream Frame Reuse. See the

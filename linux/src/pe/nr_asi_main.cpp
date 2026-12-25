@@ -22,7 +22,7 @@
 //          (nr_asi_wilsjo2.hpp); its settings in [wilsjo2], placement by
 //          [wilsjo2] RunBeforeSR.
 //     Each style keeps its own model features (a switch starts the history again).
-//   - The network's Vulkan commands keep the command list's D3D12 state (Session::set_keep_caller_state): this
+//   - The network's Vulkan commands keep the command list's D3D12 state (vkd3d-proton interop): this
 //     module records outside OptiScaler's own state restore.
 //   - NR Control (End) is drawn by this module over the game's swap chain (nr_pe_menu.cpp), the Vulkan layer's menu
 //     stepping aside while it does.
@@ -1860,16 +1860,22 @@ void on_execute(ID3D12CommandQueue* queue, unsigned count, ID3D12CommandList* co
         }
     }
     const uint64_t value = ++tracker.second;
-    const bool signalled = SUCCEEDED(queue->Signal(tracker.first, value));
-    tracker.first->AddRef();
-    const auto fence = std::shared_ptr<ID3D12Fence>(tracker.first, [](ID3D12Fence* f) { f->Release(); });
-    for (const auto& t : tickets) {
-        if (signalled) t->submitted([fence, value] { const auto done=fence->GetCompletedValue(); return done!=UINT64_MAX && done>=value; });
-        else t->submitted({});
+    if (FAILED(queue->Signal(tracker.first, value))) {
+        for (const auto& t : tickets) t->submitted({});
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) log("[nr] a game queue's completion fence could not be signalled: NR's recordings it ran then are taken as finished by the time rule (64 later submissions and 2 s; no completion proof)");
+        return;   // A later successful signal on this queue can cover these guides.
     }
-    if (!signalled) { static std::atomic<bool> said{false}; if (!said.exchange(true)) log("[nr] a game queue's completion fence could not be signalled: NR's recordings it ran then are taken as finished by the time rule (64 later submissions and 2 s; no completion proof)"); }
+    if (!tickets.empty()) {
+        tracker.first->AddRef();
+        const auto fence = std::shared_ptr<ID3D12Fence>(tracker.first, [](ID3D12Fence* f) { f->Release(); });
+        for (const auto& t : tickets) t->submitted([fence, value] {
+            const auto done = fence->GetCompletedValue();
+            return done != UINT64_MAX && done >= value;
+        });
+    }
     for (GuideSet& s : g_present.sets)
-        if (s.queue == queue && !s.fence) { s.fence = tracker.first; s.value = tracker.second; }
+        if (s.queue == queue && !s.fence) { s.fence = tracker.first; s.value = value; }
 }
 
 // The Windows SDR content level of the display the swap chain is on, in nits, only while it runs HDR (1000 = 80 nits;
@@ -2385,8 +2391,13 @@ void present_layers(IDXGISwapChain* sc, ID3D12CommandQueue* queue, bool top, con
         std::lock_guard<std::mutex> cg(g_capture_lock);
         for (uint32_t k = 0; k < kD12GuideSets; ++k) {
             const GuideSet& gs = g_present.sets[k];
-            ordered[k] = gs.serial && !gs.list && gs.queue &&
-                         (gs.queue == queue || (gs.fence && gs.fence->GetCompletedValue() >= gs.value));
+            if (gs.serial && !gs.list && gs.queue) {
+                if (gs.queue == queue) ordered[k] = true;
+                else if (gs.fence) {
+                    const auto done = gs.fence->GetCompletedValue();
+                    ordered[k] = done != UINT64_MAX && done >= gs.value;
+                }
+            }
         }
     }
     // RenoDX's guides: the newest fresh one of the back buffer's aspect
@@ -6446,8 +6457,14 @@ VKAPI_ATTR VkResult VKAPI_CALL hk_export_create_instance(const VkInstanceCreateI
     return r;
 }
 VKAPI_ATTR void VKAPI_CALL hk_export_destroy_instance(VkInstance instance, const VkAllocationCallbacks* a) {
-    if (instance && g_internal_any.load(std::memory_order_acquire)) {
+    if (instance) {
+        VkInstance current = instance;
+        g_create_instance.compare_exchange_strong(current, VK_NULL_HANDLE);
         std::lock_guard<std::mutex> guard(g_devices_lock);
+        for (auto it = g_physical_instance.begin(); it != g_physical_instance.end();) {
+            if (it->second == instance) it = g_physical_instance.erase(it);
+            else ++it;
+        }
         if (g_internal_instances.erase(instance)) {
             g_internal_create_device_procs.erase(instance);
             for (auto it = g_internal_physical_instance.begin(); it != g_internal_physical_instance.end();)
@@ -10683,23 +10700,23 @@ bool d11_route_ready(ID3D11Device* device) {
     g_route_queue.store(g_d11.queue);
     g_route_family.store(g_d11.family);
     g_route_device.store(hd.device);
-    // the builds' uploads under DXVK's own submission-queue lock, as the ReShade route's D3D11 path takes it (DXVK's
-    // submissions: its lock, then the per-queue one inside our detour of vkQueueSubmit - the same order)
-    if (rc == int(NVSDK_NGX_Result_Success))
-        nr::dlssnr::vk_queue_lock([interop] { interop->LockSubmissionQueue(); }, [interop] { interop->ReleaseSubmissionQueue(); });
     VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     pci.queueFamilyIndex = g_d11.family;
+    VkCommandPool pool{};
     bool made = rc == int(NVSDK_NGX_Result_Success) && !test_fault("d11_pool") &&
-                vkCreateCommandPool(hd.device, &pci, nullptr, &g_d11.pool) == VK_SUCCESS;
+                vkCreateCommandPool(hd.device, &pci, nullptr, &pool) == VK_SUCCESS;
     if (made) {
+        g_d11.pool = pool;
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ai.commandPool = g_d11.pool; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = D11Route::kRing;
         made = vkAllocateCommandBuffers(hd.device, &ai, g_d11.cmd) == VK_SUCCESS;
         for (int i = 0; made && i < D11Route::kRing; ++i) {
             VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
             fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-            made = vkCreateFence(hd.device, &fi, nullptr, &g_d11.fence[i]) == VK_SUCCESS;
+            VkFence fence{};
+            made = vkCreateFence(hd.device, &fi, nullptr, &fence) == VK_SUCCESS;
+            if (made) g_d11.fence[i] = fence;
         }
     }
     if (!made) {
@@ -10712,6 +10729,9 @@ bool d11_route_ready(ID3D11Device* device) {
     device->AddRef();
     g_d11.device = device;
     g_d11.interop = interop;
+    // the builds' uploads under DXVK's own submission-queue lock, as the ReShade route's D3D11 path takes it (DXVK's
+    // submissions: its lock, then the per-queue one inside our detour of vkQueueSubmit - the same order)
+    nr::dlssnr::vk_queue_lock([interop] { interop->LockSubmissionQueue(); }, [interop] { interop->ReleaseSubmissionQueue(); });
     g_d11.ready = true;
     log("[nr] D3D11 route: NR runs in OptiScaler's D3D11 evaluate (DXVK device %p, queue family %u)",
         static_cast<void*>(hd.device), g_d11.family);
@@ -11485,7 +11505,6 @@ extern "C" __declspec(dllexport) void InitializeASI() {
     nr::pe::watchdog::start();   // its thread runs once OptiScaler's DllMain has returned
     judge_executable();
     read_ini_barriers();
-    nr::dlssnr::keep_caller_state();   // the RenoDX style is said per evaluate (renodx_route::CallStyle), not set here
     const MH_STATUS init = MH_Initialize();
     if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) {
         log("[nr] MinHook could not start (%s): NR does not run", MH_StatusToString(init));

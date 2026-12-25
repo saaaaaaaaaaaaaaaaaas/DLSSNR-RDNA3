@@ -56,6 +56,16 @@ def main():
             assert (game/'OptiScaler.ini').read_bytes()==b'original config'
             assert (game/'OptiScaler/plugins/openrr-amd.asi').read_bytes()==b'other plugin'
             assert (game/'dlssnr-amd/user-data.txt').read_bytes()==b'original NR data'
+        run('optiscaler','--optiscaler-dll','../other.dll',ok=False)
+        run('remove','--optiscaler-dll','version.dll',ok=False)
+        write(game/'version.dll', b'original version')
+        result=run('optiscaler','--model','CC_SILVER_AARDWOLD','--renodx','--no-lumenite',
+                   '--optiscaler-dll','VERSION.DLL')
+        assert 'version=n,b' in result.stdout
+        assert (game/'version.dll').read_bytes()==b'our scaler'
+        assert (game/'dxgi.dll').read_bytes()==b'original dxgi'
+        run('remove');check_originals()
+        assert (game/'version.dll').read_bytes()==b'original version'
         install()
         assert (game/'OptiScaler/plugins/openrr-amd.asi').read_bytes()==b'other plugin'
         assert (game/'dlssnr-amd-backup/dxgi.dll').read_bytes()==b'original dxgi'

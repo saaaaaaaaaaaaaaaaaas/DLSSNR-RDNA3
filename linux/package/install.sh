@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DLSSNR-AMD-Vulkan installer (Linux)
 #
-#   bash install.sh <folder with the game's exe> [route] [--model <network>] [--silver-ultra stock|conservative|wide|wide-uniform|wide-compact|wide-stripe|maximum] [--renodx | --no-renodx | --wilsjo2]
+#   bash install.sh <folder with the game's exe> [route] [--model <network>] [--optiscaler-dll <filename>] [--silver-ultra stock|conservative|wide|wide-uniform|wide-compact|wide-stripe|maximum] [--renodx | --no-renodx | --wilsjo2]
 #                   [--dll <nvngx_dlssnr.dll or .zip>] [--lumenite [<LumeniteFX zip>] | --no-lumenite]
 #
 # Unreal Engine games: the folder is <project>/Binaries/Win64 (the *-Shipping.exe), not the top folder with the launcher exe.
@@ -71,7 +71,7 @@ sha_ok() { [[ -f "$1" && "$(sha256sum -- "$1" | cut -d' ' -f1)" == "$2" ]]; }
 model_ok() { sha_ok "$1" "$model_sha256"; }
 small_fp8_ok() { sha_ok "$1" "$small_fp8_sha256"; }
 
-game="" route="" dll=""
+game="" route="" dll="" optiscaler_dll=""
 lumenite="" lumenite_zip=""
 # the LumeniteFX commit this package was tested with (downloaded by --lumenite without a zip)
 lumenite_commit=f80e98d716ad72e12af6f7baa727bcfeb4be5094
@@ -85,6 +85,7 @@ while [[ $# -gt 0 ]]; do
             case "$model" in CC_SMALL_FP8|CC_SMALL_FP8_EXPERIMENTAL|CC_SMALL_FP8_OPTIMIZED|CC_SILVER_AARDWOLD|CC_SILVER_AARDWOLD_OPTIMIZED) ;;
                 *) echo "--model takes CC_SMALL_FP8, CC_SMALL_FP8_EXPERIMENTAL, CC_SMALL_FP8_OPTIMIZED, CC_SILVER_AARDWOLD or CC_SILVER_AARDWOLD_OPTIMIZED" >&2
                    exit 1;; esac;;
+        --optiscaler-dll) optiscaler_dll=${2:?--optiscaler-dll needs a filename}; shift 2;;
         --renodx) renodx=1; shift;;
         --silver-ultra) silver_ultra=${2:?--silver-ultra needs stock, conservative, wide, wide-uniform, wide-compact, wide-stripe or maximum}; shift 2
             case "$silver_ultra" in stock|conservative|wide|wide-uniform|wide-compact|wide-stripe|maximum) ;; *) echo 'invalid --silver-ultra choice' >&2; exit 1;; esac;;
@@ -291,6 +292,9 @@ collect_logs() {
     rm -rf -- "$tmp"
 }
 
+if [[ -n "$optiscaler_dll" && "$route" != optiscaler ]]; then
+    echo "--optiscaler-dll requires the optiscaler route." >&2; exit 1
+fi
 case "$route" in
     remove) remove_installed; exit 0;;
     logs) collect_logs; exit 0;;
@@ -302,6 +306,32 @@ case "$route" in
         echo "unknown route: $route (this route is now called reshade-feeder$([[ "$route" == reshade ]] || echo "-$route"))" >&2; exit 1;;
     *) echo "unknown route: $route" >&2; exit 1;;
 esac
+if [[ "$kind" == optiscaler ]]; then
+    names=(dxgi.dll winmm.dll version.dll dbghelp.dll d3d12.dll wininet.dll winhttp.dll)
+    if [[ -n "$optiscaler_dll" ]]; then
+        optiscaler_dll=${optiscaler_dll,,}
+        valid=0
+        for name in "${names[@]}"; do
+            if [[ "$optiscaler_dll" == "$name" ]]; then valid=1; break; fi
+        done
+        if (( !valid )); then
+            echo "--optiscaler-dll takes one of ${names[*]}" >&2; exit 1
+        fi
+    else
+        pick=1
+        if [[ -t 0 ]]; then
+            echo
+            echo "Choose a filename for OptiScaler"
+            for i in "${!names[@]}"; do echo "  $((i+1))) ${names[i]}"; done
+            while true; do
+                read -r -p "Which one? [1-7, Enter = 1] " pick || exit 1
+                [[ "${pick:-1}" =~ ^[1-7]$ ]] && break
+                echo "Invalid choice." >&2
+            done
+        fi
+        optiscaler_dll=${names[${pick:-1}-1]}
+    fi
+fi
 # Files in dlssnr-amd-backup/ that the installation record does not name (an earlier uninstall could not put them back):
 # an install would move the game's files of those names there too, over them - stopped before anything is changed.
 if [[ -d "$backup" ]]; then
@@ -619,13 +649,13 @@ put_tree "$here/dlssnr-amd" dlssnr-amd
 
 case "$kind" in
     optiscaler)
-        # OptiScaler as released (its files unmodified): OptiScaler.dll as dxgi.dll, its ini, its OptiScaler\ folder;
+        # OptiScaler as released (its files unmodified): selected proxy filename, its ini, its OptiScaler\ folder;
         # its licences go into that folder (a Licenses folder of the game's own is not touched); its setup scripts are
         # not needed. Our NR plugin into OptiScaler\plugins; NR Control's probe into dlssnr-amd\ (the wilsjo2 shaders are in it).
         # OptiScaler\ file by file: other plugins in OptiScaler\plugins (OpenRR's openrr-amd.asi) stay where they are,
         # before and after our install and on uninstall.
         rel=$here/optiscaler/release
-        put_file "$rel/OptiScaler.dll" dxgi.dll
+        put_file "$rel/OptiScaler.dll" "$optiscaler_dll"
         put_file "$rel/OptiScaler.ini" OptiScaler.ini
         put_files "$rel/OptiScaler" OptiScaler
         put_dir OptiScaler/Licenses
@@ -645,7 +675,7 @@ case "$kind" in
         fi
         python3 "$here/optiscaler/patch_ini.py" "$game"
         record_logs OptiScaler.log dlssnr-amd.log dlssnr-amd.ini
-        overrides="dxgi=n,b"
+        overrides="${optiscaler_dll%.dll}=n,b"
         ;;
     reshade)
         for f in "$here"/reshade/*; do

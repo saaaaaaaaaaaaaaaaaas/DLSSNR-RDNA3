@@ -273,9 +273,9 @@ cp -- artifacts/ref/vort_Shaders/LICENSE "$rs/reshade-shaders/Shaders/vort-LICEN
 # Wine's d3dcompiler_47 (vkd3d-shader) rejects `[fastopt]` and nested unrolls;
 # the shipped copies are patched for it.
 python3 linux/build/patch_reshade_effects.py "$rs/reshade-shaders/Shaders"
-[[ -f "artifacts/ref/reshade-6.8.0/ReShade$bits.dll" ]] || { echo "missing artifacts/ref/reshade-6.8.0/ReShade$bits.dll" >&2; exit 1; }
-cp -- "artifacts/ref/reshade-6.8.0/ReShade$bits.dll" "$rs/dxgi.dll"
-cp -- artifacts/ref/reshade-6.8.0/ReShade-LICENSE.md "$rs/ReShade-LICENSE.md"
+[[ -f "artifacts/ref/reshade-6.9.1/ReShade$bits.dll" ]] || { echo "missing artifacts/ref/reshade-6.9.1/ReShade$bits.dll" >&2; exit 1; }
+cp -- "artifacts/ref/reshade-6.9.1/ReShade$bits.dll" "$rs/dxgi.dll"
+cp -- artifacts/ref/reshade-6.9.1/ReShade-LICENSE.md "$rs/ReShade-LICENSE.md"
 # OverlayCollapsed: ReShade's built-in Generic Depth add-on folded in the Add-ons tab (its list can be very long); a
 # built-in add-on named there starts folded
 cat > "$rs/ReShade.ini" <<'INI'
@@ -305,7 +305,7 @@ vk="$pkg/vulkan"
 mkdir -p -- "$vk/vk-override/implicit_layer" "$vk/vk-override/explicit_layer"
 cp -- "$vl/vulkan-1.dll" "$vl/winevulkan.dll" "$vl/PATCHES.diff" "$vk/"
 cp -- "$vl/LICENSE.txt" "$vk/Vulkan-Loader-LICENSE.txt"
-cp -- "artifacts/ref/reshade-6.8.0/ReShade$bits.dll" "$vk/ReShade$bits.dll"
+cp -- "artifacts/ref/reshade-6.9.1/ReShade$bits.dll" "$vk/ReShade$bits.dll"
 cat > "$vk/vk-override/nr-icd.json" <<'JSON'
 { "file_format_version": "1.0.0", "ICD": { "library_path": "C:\\windows\\system32\\winevulkan.dll", "api_version": "1.3.0" } }
 JSON

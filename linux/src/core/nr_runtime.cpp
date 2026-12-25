@@ -877,6 +877,8 @@ struct Runtime::Impl {
         t.vars.clear();
         for (auto& e : t.extra) { e.sampler = VK_NULL_HANDLE; retiring.emplace_back(e, recordings + kRetireAfter, gpu_uses); }
         t.extra.clear();
+        if (t.hcur >= t.hist_count()) t.hcur = 0;
+        slot_pairs.clear();
         for (auto& f : features) f.second.slot = -1;
     }
     // Released features, and the recording count at which their images may be
@@ -2619,6 +2621,7 @@ bool Runtime::history_slots(uint64_t feature, ColourFrame* read, ColourFrame* wr
     const auto it = impl_->slot_pairs.find(feature);
     if (it == impl_->slot_pairs.end()) return false;
     auto& t = impl_->temporal;
+    if (it->second.first >= t.hist_count() || it->second.second >= t.hist_count()) return false;
     const auto& r = t.hist(it->second.first);
     const auto& w = t.hist(it->second.second);
     *read = {}; read->image = r.handle; read->format = r.format; read->width = r.w; read->height = r.h;
@@ -2766,6 +2769,7 @@ void Runtime::release_feature(uint64_t feature) {
         if (o != impl_->owners->owner.end() && o->second == this) impl_->owners->owner.erase(o);
     }
     impl_->plain_seeds.erase(feature);
+    impl_->slot_pairs.erase(feature);
     // Temporal reuse belongs to the feature that first used it; a host that rebuilds its feature (OptiScaler
     // does when a setting changes) would otherwise find the stored edit owned by a feature that is gone, and
     // the network would run on every frame from then on.
@@ -2805,6 +2809,12 @@ void Runtime::release_feature(uint64_t feature) {
             nrvk::Context::Image e = t.extra.back();
             e.sampler = VK_NULL_HANDLE;
             impl_->retiring.emplace_back(e, impl_->recordings + Impl::kRetireAfter, impl_->gpu_uses);
+            // A released slot can become a different image when the pool grows again.
+            for (auto pair = impl_->slot_pairs.begin(); pair != impl_->slot_pairs.end();) {
+                if (pair->second.first == last || pair->second.second == last)
+                    pair = impl_->slot_pairs.erase(pair);
+                else ++pair;
+            }
             t.extra.pop_back();
             if (t.hcur >= t.hist_count()) t.hcur = 0;
         }
