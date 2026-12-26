@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <numeric>
 
 namespace nr {
 // Driven by real NR evaluations only, never by Present or FG callbacks. Reset,
@@ -17,9 +18,19 @@ struct TemporalCadence {
         return run;
     }
     void stagger_interleaved_start(uint32_t slot, uint32_t slots, int interval) {
-        if (frames == 1 && interval == 2 && slots >= 3 && (slots & 1u)) {
-            const uint32_t first_visit = slot ? slot : slots;
-            phase = first_visit & 1u;
+        if (frames != 1 || slots < 2 || slot >= slots || interval < 2 || interval > 4) return;
+        const uint32_t n = uint32_t(interval);
+        // After the initial full stack the stage visits slot 1 first, then
+        // wraps through slot 0. For coprime periods exactly one visit per
+        // cycle lands on a multiple of N. Keep the original phase otherwise
+        // since a fixed global cadence would starve some slots of full NR.
+        if (std::gcd(slots, n) != 1) return;
+        const uint32_t first_visit = slot ? slot : slots;
+        for (uint32_t skip = 0; skip < n; ++skip) {
+            if ((first_visit + skip * slots) % n == 0) {
+                phase = (n - skip) % n;
+                return;
+            }
         }
     }
 };
