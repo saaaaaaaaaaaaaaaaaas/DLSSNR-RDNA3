@@ -39,12 +39,17 @@ rounding sites in those pipelines. It inherits the exact Z1 scheduling profile.
 --ultra-mlp-divisor 2/4/8 (RDNA3 Silver Ultra only) additionally prunes each multi-head
 MLP hidden prefix at fixed physical weight strides. It changes the network, preserves
 the input/output/attention paths and writes a separate speed-candidate.json marker.
---ultra-wide-speed [exact|uniform|compact|stripe|budget] streams the Wide MLP. Exact, uniform,
+--ultra-wide-speed [exact|uniform|compact|stripe|mixed|budget] streams the Wide MLP. Exact, uniform,
 compact and stripe retain all products. Uniform broadcasts wave IDs in persistent C128
 and C256 encoder and decoder kernels. Compact adds a single QKV projection body for INT4
 attention to reduce register spills while retaining boundary handling.
-Stripe adds a four-channel LDS layout to C256 and decoder C128. Budget keeps two of eight hidden
+Mixed uses striped LDS for the C128 decoder and pairs INT4 expansion
+fragments in persistent C256. Stripe adds a four-channel LDS layout to C256 and decoder C128. Budget keeps two of eight hidden
 fragments in the persistent C64 decoder. All preserve packed weight layouts.
+--small-ultra-speed stream|wide ports streaming and uniform wave IDs to Small
+Ultra Turbo. Stream keeps the FP8 rounding sites. Wide retains FP16 at
+C64/C128/C256 and changes the picture.
+The Small-specific ViT and INT4 recovery tables stay in use.
 """
 import argparse
 import json
@@ -136,8 +141,10 @@ def main():
     ap.add_argument('--ultra-f16-widths', type=int, choices=(64,128,256), nargs='+', default=[])
     ap.add_argument('--ultra-mlp-divisor', type=int, choices=(1,2,4,8), default=1,
                     help='opt-in Silver Ultra approximation: reduce multi-head hidden width; original packed strides stay intact')
-    ap.add_argument('--ultra-wide-speed', choices=('exact','budget','uniform','compact','stripe'), nargs='?', const='exact',
+    ap.add_argument('--ultra-wide-speed', choices=('exact','budget','uniform','compact','stripe','mixed'), nargs='?', const='exact',
                     help='stream Silver Ultra Wide; uniform scalarizes wave IDs, compact also reduces attention spills, stripe adds LDS tiling, budget reduces the C64 decoder MLP')
+    ap.add_argument('--small-ultra-speed', choices=('stream', 'wide'),
+                    help='Small Ultra Turbo only, stream Swin MLPs with original rounding or FP16 Wide')
     ap.add_argument('--optimized', action='store_true')
     ap.add_argument('--experimental', action='store_true')
     ap.add_argument('--profile', choices=PROFILES,
@@ -155,6 +162,13 @@ def main():
                               or set(a.ultra_f16_widths) != {64,128,256} or a.ultra_mlp_divisor != 1
                               or a.profile != 'z1-extreme-turbo'):
         ap.error('--ultra-wide-speed requires RDNA3 Silver Ultra, Turbo, all three FP16 Wide widths and no pruning')
+    if a.small_ultra_speed:
+        if (a.arch != 'rdna3' or a.network != 'CC_SMALL_FP8_OPTIMIZED-ultra'
+                or a.profile != 'z1-extreme-turbo'):
+            ap.error('--small-ultra-speed requires RDNA3 Small Ultra and z1-extreme-turbo')
+        if a.small_ultra_speed == 'wide':
+            a.ultra_f16_widths = [64, 128, 256]
+            a.ultra_wide_speed = 'uniform'
     if a.profile not in PROFILES:
         ap.error('unknown NR_SHADER_PROFILE: ' + a.profile)
     if a.profile != 'generic' and a.arch != 'rdna3':
@@ -186,6 +200,11 @@ def main():
     if a.profile != 'generic':
         apply_profile(table, profile_changes(a.arch, a.profile))
     for entry in table['pipelines'].values():
+        if a.small_ultra_speed == 'stream' and entry['source'] == 'fswin_t.comp':
+            d = entry['defines']
+            if 'NR_PERSIST=1' in d and ('NR_PERSIST_DS=1' in d or 'NR_PERSIST_UPS=1' in d):
+                entry['defines'] = [x for x in d if not x.startswith('NR_WAVE_UNIFORM=')]
+                entry['defines'] += ['NR_MLP_STREAM=1', 'NR_WAVE_UNIFORM=1']
         if entry['source'] == 'fswin_t.comp' and any(f'NR_C={w}' in entry['defines'] for w in a.ultra_f16_widths):
             entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_QUANT_F16_ONLY=')]
             entry['defines'].append('NR_QUANT_F16_ONLY=1')
@@ -195,7 +214,7 @@ def main():
             if a.ultra_mlp_divisor == 8 and 'NR_SWI4=1' not in entry['defines']:
                 entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_EXPAND_GROUP=')]
                 entry['defines'].append('NR_EXPAND_GROUP=2')
-        if (a.ultra_wide_speed in ('compact', 'stripe') and entry['source'] == 'attn.comp'
+        if (a.ultra_wide_speed in ('compact', 'stripe', 'mixed') and entry['source'] == 'attn.comp'
                 and 'NR_ATTN_I4=1' in entry['defines']):
             # Use the general QKV path with boundary checks in the epilogue
             # instead of duplicating projections. Keep constant-head softmax.
@@ -205,13 +224,17 @@ def main():
             entry['defines'].append('NR_MLP_STREAM=1')
             # These persistent kernels use one 32-lane subgroup per wave.
             # Share its ID across lanes without changing any matrix operations.
-            if (a.ultra_wide_speed in ('uniform', 'compact', 'stripe') and 'NR_PERSIST=1' in entry['defines']
+            if (a.ultra_wide_speed in ('uniform', 'compact', 'stripe', 'mixed') and 'NR_PERSIST=1' in entry['defines']
                     and ('NR_PERSIST_UPS=1' in entry['defines'] or 'NR_PERSIST_DS=1' in entry['defines'])
                     and 'NR_C=64' not in entry['defines']):
                 entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_WAVE_UNIFORM=')]
                 entry['defines'].append('NR_WAVE_UNIFORM=1')
-                if a.ultra_wide_speed == 'stripe' and ('NR_C=256' in entry['defines']
-                        or ('NR_C=128' in entry['defines'] and 'NR_PERSIST_UPS=1' in entry['defines'])):
+                d = entry['defines']
+                if a.ultra_wide_speed == 'mixed' and 'NR_C=256' in d:
+                    entry['defines'] = [x for x in d if not x.startswith('NR_EXPAND_GROUP=')]
+                    entry['defines'].append('NR_EXPAND_GROUP=2')
+                if ((a.ultra_wide_speed == 'stripe' and 'NR_C=256' in d)
+                        or (a.ultra_wide_speed in ('stripe', 'mixed') and 'NR_C=128' in d and 'NR_PERSIST_UPS=1' in d)):
                     entry['defines'].append('NR_LDS_STRIPE=1')
             if a.ultra_wide_speed == 'budget' and 'NR_C=64' in entry['defines'] and 'NR_PERSIST_UPS=1' in entry['defines']:
                 entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_EXPAND_GROUP=')]
@@ -221,7 +244,9 @@ def main():
         suffix += '-f16-' + '-'.join(map(str, sorted(set(a.ultra_f16_widths))))
     if a.ultra_mlp_divisor != 1:
         suffix += f'-mlp-div{a.ultra_mlp_divisor}'
-    if a.ultra_wide_speed:
+    if a.small_ultra_speed:
+        suffix += '-small-speed-' + a.small_ultra_speed
+    elif a.ultra_wide_speed:
         suffix += '-wide-speed-' + a.ultra_wide_speed
     out = a.out or R / 'build/linux' / a.arch / ((f'network-{overlay}' if overlay else 'network') + suffix)
     if out.exists():
@@ -246,13 +271,14 @@ def main():
             'network': 'CC_SILVER_AARDWOLD_OPTIMIZED-ultra', 'approximate': True,
             'mlp_divisor': a.ultra_mlp_divisor, 'widths': [64,128,256],
             'weight_layout': 'unchanged', 'f16_widths': sorted(set(a.ultra_f16_widths))}, indent=2) + '\n')
-    if a.ultra_wide_speed:
+    if a.ultra_wide_speed or a.small_ultra_speed:
         (out / 'wide-speed.json').write_text(json.dumps({
-            'network': 'CC_SILVER_AARDWOLD_OPTIMIZED-ultra',
-            'reference': 'Silver Ultra Wide', 'approximate_relative_to_reference': a.ultra_wide_speed == 'budget',
-            'mode': a.ultra_wide_speed, 'mlp_stream': True, 'weight_layout': 'unchanged',
+            'network': a.network or 'CC_SILVER_AARDWOLD_OPTIMIZED-ultra',
+            'reference': 'Small Ultra Turbo' if a.small_ultra_speed else 'Silver Ultra Wide',
+            'approximate_relative_to_reference': a.small_ultra_speed == 'wide' or a.ultra_wide_speed == 'budget',
+            'mode': a.small_ultra_speed or a.ultra_wide_speed, 'mlp_stream': True, 'weight_layout': 'unchanged',
             'hidden_fragments_kept': 'C64 persistent decoder: 2/8; all others: all' if a.ultra_wide_speed == 'budget' else 'all',
-            'f16_widths': [64,128,256]}, indent=2) + '\n')
+            'f16_widths': sorted(set(a.ultra_f16_widths))}, indent=2) + '\n')
     for name, v in table['variants'].items():
         base = pipelines[v['base']]
         glslang(a.arch, R / 'linux/shaders' / a.arch / base['source'], base['defines'] + v['add'],

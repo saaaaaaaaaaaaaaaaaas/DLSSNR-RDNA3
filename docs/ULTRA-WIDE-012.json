@@ -1,0 +1,292 @@
+{
+  "ms1": {
+    "extent": [
+      1280,
+      720
+    ],
+    "input_sha256": "ef5b1e8852382b6c8b0ab2bcdcb34bc264229557c0608b399314760c4d1c3ec8",
+    "model_sha256": "af5190597f1b5765d19b5d5881e23d3727ba0e0e2a0217d84778d90b932ac4f4",
+    "rounds": 3,
+    "repeats": 10,
+    "warmup": 2,
+    "runs": [
+      {
+        "case": "small",
+        "ms": 30.506,
+        "gpu_mhz": 2357.0,
+        "sha256": "78c2b5a18fff80ccef8e34457378c621efb90c23f388441dbcde56aa7d656cac",
+        "exact": true
+      },
+      {
+        "case": "smallexact",
+        "ms": 29.797,
+        "gpu_mhz": 2291.0,
+        "sha256": "78c2b5a18fff80ccef8e34457378c621efb90c23f388441dbcde56aa7d656cac",
+        "exact": true
+      },
+      {
+        "case": "wide",
+        "ms": 28.733,
+        "gpu_mhz": 2312.0,
+        "sha256": "6d5f34174188d76712d780f0d5d5ca0c4dcd597791c99b07102407554fee020f",
+        "exact": false
+      },
+      {
+        "case": "wide",
+        "ms": 28.711,
+        "gpu_mhz": 2314.0,
+        "sha256": "6d5f34174188d76712d780f0d5d5ca0c4dcd597791c99b07102407554fee020f",
+        "exact": false
+      },
+      {
+        "case": "smallexact",
+        "ms": 29.698,
+        "gpu_mhz": 2314.0,
+        "sha256": "78c2b5a18fff80ccef8e34457378c621efb90c23f388441dbcde56aa7d656cac",
+        "exact": true
+      },
+      {
+        "case": "small",
+        "ms": 31.162,
+        "gpu_mhz": 2323.0,
+        "sha256": "78c2b5a18fff80ccef8e34457378c621efb90c23f388441dbcde56aa7d656cac",
+        "exact": true
+      },
+      {
+        "case": "small",
+        "ms": 30.596,
+        "gpu_mhz": 2360.0,
+        "sha256": "78c2b5a18fff80ccef8e34457378c621efb90c23f388441dbcde56aa7d656cac",
+        "exact": true
+      },
+      {
+        "case": "smallexact",
+        "ms": 29.393,
+        "gpu_mhz": 2338.0,
+        "sha256": "78c2b5a18fff80ccef8e34457378c621efb90c23f388441dbcde56aa7d656cac",
+        "exact": true
+      },
+      {
+        "case": "wide",
+        "ms": 28.717,
+        "gpu_mhz": 2319.0,
+        "sha256": "6d5f34174188d76712d780f0d5d5ca0c4dcd597791c99b07102407554fee020f",
+        "exact": false
+      }
+    ]
+  },
+  "ms2": {
+    "extent": [
+      1920,
+      1080
+    ],
+    "input_sha256": "79150122cb6ce661a09f98ce5eeceecbaf1fc546554c528a157ecab14b72ce53",
+    "model_sha256": "af5190597f1b5765d19b5d5881e23d3727ba0e0e2a0217d84778d90b932ac4f4",
+    "rounds": 3,
+    "repeats": 8,
+    "warmup": 2,
+    "runs": [
+      {
+        "case": "small",
+        "ms": 66.079,
+        "gpu_mhz": 2379.0,
+        "sha256": "14183eb130876447234949c5acd5e05082fccafbdfcf45668058919134587f16",
+        "exact": true
+      },
+      {
+        "case": "smallexact",
+        "ms": 63.263,
+        "gpu_mhz": 2357.0,
+        "sha256": "14183eb130876447234949c5acd5e05082fccafbdfcf45668058919134587f16",
+        "exact": true
+      },
+      {
+        "case": "wide",
+        "ms": 61.94,
+        "gpu_mhz": 2339.0,
+        "sha256": "8df39e1e5ca1750abf8dbce4b28b8455e5c7908ede9c814b21aac574157ab199",
+        "exact": false
+      },
+      {
+        "case": "wide",
+        "ms": 63.317,
+        "gpu_mhz": 2291.0,
+        "sha256": "8df39e1e5ca1750abf8dbce4b28b8455e5c7908ede9c814b21aac574157ab199",
+        "exact": false
+      },
+      {
+        "case": "smallexact",
+        "ms": 63.321,
+        "gpu_mhz": 2351.0,
+        "sha256": "14183eb130876447234949c5acd5e05082fccafbdfcf45668058919134587f16",
+        "exact": true
+      },
+      {
+        "case": "small",
+        "ms": 66.338,
+        "gpu_mhz": 2363.0,
+        "sha256": "14183eb130876447234949c5acd5e05082fccafbdfcf45668058919134587f16",
+        "exact": true
+      },
+      {
+        "case": "small",
+        "ms": 66.388,
+        "gpu_mhz": 2365.0,
+        "sha256": "14183eb130876447234949c5acd5e05082fccafbdfcf45668058919134587f16",
+        "exact": true
+      },
+      {
+        "case": "smallexact",
+        "ms": 63.652,
+        "gpu_mhz": 2344.0,
+        "sha256": "14183eb130876447234949c5acd5e05082fccafbdfcf45668058919134587f16",
+        "exact": true
+      },
+      {
+        "case": "wide",
+        "ms": 62.296,
+        "gpu_mhz": 2321.0,
+        "sha256": "8df39e1e5ca1750abf8dbce4b28b8455e5c7908ede9c814b21aac574157ab199",
+        "exact": false
+      }
+    ]
+  },
+  "mix-720p": {
+    "extent": [
+      1280,
+      720
+    ],
+    "input_sha256": "ef5b1e8852382b6c8b0ab2bcdcb34bc264229557c0608b399314760c4d1c3ec8",
+    "model_sha256": "6503c904f37f3081186078df68ccca766b5dc73fbab47771414af7f4ce6fba6e",
+    "rounds": 4,
+    "repeats": 9,
+    "warmup": 2,
+    "runs": [
+      {
+        "case": "silver",
+        "ms": 51.87,
+        "gpu_mhz": 2277.0,
+        "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+        "exact": true
+      },
+      {
+        "case": "mix",
+        "ms": 51.084,
+        "gpu_mhz": 2302.0,
+        "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+        "exact": true
+      },
+      {
+        "case": "mix",
+        "ms": 51.258,
+        "gpu_mhz": 2296.0,
+        "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+        "exact": true
+      },
+      {
+        "case": "silver",
+        "ms": 51.477,
+        "gpu_mhz": 2286.0,
+        "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+        "exact": true
+      },
+      {
+        "case": "silver",
+        "ms": 51.642,
+        "gpu_mhz": 2277.0,
+        "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+        "exact": true
+      },
+      {
+        "case": "mix",
+        "ms": 51.324,
+        "gpu_mhz": 2287.0,
+        "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+        "exact": true
+      },
+      {
+        "case": "mix",
+        "ms": 57.621,
+        "gpu_mhz": 2049.0,
+        "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+        "exact": true
+      },
+      {
+        "case": "silver",
+        "ms": 52.622,
+        "gpu_mhz": 2231.0,
+        "sha256": "fa8d50e0597b9d5e8ee955fa9936a966ddf5f3652216488d3ab3f693404478aa",
+        "exact": true
+      }
+    ]
+  },
+  "mix-1080p": {
+    "extent": [
+      1920,
+      1080
+    ],
+    "input_sha256": "79150122cb6ce661a09f98ce5eeceecbaf1fc546554c528a157ecab14b72ce53",
+    "model_sha256": "6503c904f37f3081186078df68ccca766b5dc73fbab47771414af7f4ce6fba6e",
+    "rounds": 4,
+    "repeats": 9,
+    "warmup": 2,
+    "runs": [
+      {
+        "case": "silver",
+        "ms": 108.766,
+        "gpu_mhz": 2249.0,
+        "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+        "exact": true
+      },
+      {
+        "case": "mix",
+        "ms": 108.615,
+        "gpu_mhz": 2247.0,
+        "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+        "exact": true
+      },
+      {
+        "case": "mix",
+        "ms": 108.857,
+        "gpu_mhz": 2236.0,
+        "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+        "exact": true
+      },
+      {
+        "case": "silver",
+        "ms": 109.09,
+        "gpu_mhz": 2235.0,
+        "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+        "exact": true
+      },
+      {
+        "case": "silver",
+        "ms": 108.975,
+        "gpu_mhz": 2247.0,
+        "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+        "exact": true
+      },
+      {
+        "case": "mix",
+        "ms": 108.42,
+        "gpu_mhz": 2254.0,
+        "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+        "exact": true
+      },
+      {
+        "case": "mix",
+        "ms": 108.276,
+        "gpu_mhz": 2254.0,
+        "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+        "exact": true
+      },
+      {
+        "case": "silver",
+        "ms": 106.694,
+        "gpu_mhz": 2294.0,
+        "sha256": "9cfe23dea79d24d4277e8299cd84c6e1fc41ac730194cb78aec9f70478e1da2a",
+        "exact": true
+      }
+    ]
+  }
+}
