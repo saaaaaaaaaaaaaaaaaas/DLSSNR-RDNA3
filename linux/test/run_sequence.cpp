@@ -165,6 +165,13 @@ int main(int argc, char** argv) try {
         sc.shaders=shaders;sc.width=width;sc.height=height;sc.nr_width=nr_width;sc.nr_height=nr_height;sc.frame_format=format;
         sc.settings=spatial_settings;sc.spatial=packed;
         sc.settings.passes_mode=std::getenv("RUN_SEQUENCE_STAGE_SINGLE")?0:1;sc.settings.fast_method=0;
+        if (const char* passes = std::getenv("RUN_SEQUENCE_EXTRAPOLATION")) {
+            sc.settings.passes_mode = 1;
+            sc.settings.fast_method = 1;
+            sc.settings.fast_passes[0] = std::strtof(passes, nullptr);
+            sc.settings.fast_halo_limit[0] = std::getenv("RUN_SEQUENCE_HALO_LIMIT") != nullptr;
+            sc.settings.fast_fine[0] = 0.f;
+        }
         sc.settings.intensity=controls.intensity;
         sc.settings.fast_interleaved_passes=std::getenv("RUN_SEQUENCE_FAST_PASSES")?atoi(std::getenv("RUN_SEQUENCE_FAST_PASSES")):3;
         scoped_fast_slots=sc.settings.fast_interleaved_passes;
