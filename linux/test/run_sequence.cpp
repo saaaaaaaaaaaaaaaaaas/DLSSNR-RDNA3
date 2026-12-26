@@ -61,8 +61,11 @@ int main(int argc, char** argv) try {
     ctx.create();
     const VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
     auto image = ctx.image(width, height, format, true, true, true);
-    auto motion_image = ctx.image(width, height, VK_FORMAT_R16G16_SFLOAT, true, true, true);
-    auto depth_image = ctx.image(width,height,VK_FORMAT_R32_SFLOAT,true,true,true);
+    // After SR the network sees the output while the game supplies render-sized guides.
+    const char* after_start = std::getenv("RUN_SEQUENCE_AFTER_START");
+    const uint32_t gw = after_start ? width / 2 : width, gh = after_start ? height / 2 : height;
+    auto motion_image = ctx.image(gw, gh, VK_FORMAT_R16G16_SFLOAT, true, true, true);
+    auto depth_image = ctx.image(gw,gh,VK_FORMAT_R32_SFLOAT,true,true,true);
     auto stage_output = ctx.image(width,height,format,true,true,true);
     VkQueryPool queries{};
     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
@@ -98,7 +101,7 @@ int main(int argc, char** argv) try {
     frame.colour.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
     frame.motion.image = motion_image.handle; frame.motion.format = VK_FORMAT_R16G16_SFLOAT;
-    frame.motion.width = width; frame.motion.height = height;
+    frame.motion.width = gw; frame.motion.height = gh;
     frame.motion.before = motion_image.layout; frame.motion.after = motion_image.layout;
     frame.motion.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
     frame.feature = 1;
@@ -144,7 +147,7 @@ int main(int argc, char** argv) try {
     const bool use_depth=std::getenv("RUN_SEQUENCE_DEPTH")!=nullptr;
     if(use_depth) {
         frame.depth.image=depth_image.handle;frame.depth.format=depth_image.format;
-        frame.depth.width=width;frame.depth.height=height;
+        frame.depth.width=gw;frame.depth.height=gh;
         frame.depth.before=frame.depth.after=depth_image.layout;
         frame.depth.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         frame.depth_inverted=std::getenv("RUN_SEQUENCE_REVERSE")!=nullptr;
@@ -177,7 +180,7 @@ int main(int argc, char** argv) try {
         sf.colour=frame.colour;sf.output=frame.colour;sf.output.image=stage_output.handle;sf.output.before=sf.output.after=stage_output.layout;
         sf.motion=frame.motion;sf.depth=frame.depth;sf.depth_inverted=frame.depth_inverted;
         sf.motion_scale_x=sf.motion_scale_y=1.f;
-        sf.after_upscale=false;sf.jitter_known=true;sf.render_width=width;sf.render_height=height;
+        sf.after_upscale=after_start!=nullptr;sf.jitter_known=true;sf.render_width=gw;sf.render_height=gh;
         sf.temporal_reconstruction=reuse_every>=2&&!std::getenv("RUN_SEQUENCE_FAST_OLD_MOTION");
     }
     auto record = [&](VkCommandBuffer cmd) {
@@ -227,7 +230,7 @@ int main(int argc, char** argv) try {
         std::vector<uint16_t> half(rgba.size());
         for (size_t k = 0; k < rgba.size(); ++k) half[k] = to_half(float(rgba[k]) / 255.0f);
         ctx.upload(image, half.data(), half.size() * 2);
-        std::vector<uint16_t> mv(size_t(width) * height * 2, 0);
+        std::vector<uint16_t> mv(size_t(gw) * gh * 2, 0);
         if (i > 0) {
             const auto raw = slurp(motion_pattern, i);
             if (raw.size() != mv.size() * 4) throw std::runtime_error("motion is not width x height x 2 floats");
@@ -237,7 +240,7 @@ int main(int argc, char** argv) try {
         ctx.upload(motion_image, mv.data(), mv.size() * 2);
         if(use_depth) {
             auto raw=slurp(std::getenv("RUN_SEQUENCE_DEPTH"),i);
-            if(raw.size()!=size_t(width)*height*4) throw std::runtime_error("depth extent");
+            if(raw.size()!=size_t(gw)*gh*4) throw std::runtime_error("depth extent");
             if(frame.depth_inverted) for(size_t k=0;k<raw.size();k+=4) {
                 float d;std::memcpy(&d,raw.data()+k,4);d=1.f-d;std::memcpy(raw.data()+k,&d,4);
             }
@@ -245,6 +248,12 @@ int main(int argc, char** argv) try {
         }
         if(std::getenv("RUN_SEQUENCE_INTERLEAVE")) frame.feature=uint64_t(i%2)+1;
         frame.reset = i == 0 || new_feature;
+        if (after_start) {
+            const int start = atoi(after_start);
+            controls.reuse_every = i >= start ? reuse_every : 1;
+            sf.temporal_reconstruction = controls.reuse_every >= 2;
+            frame.reset |= i == start;
+        }
         if(const char* cut=std::getenv("RUN_SEQUENCE_CUT")) frame.reset|=i==atoi(cut);
         if(std::getenv("RUN_SEQUENCE_FG4")) {
             const auto counts=runtime->temporal_counts();

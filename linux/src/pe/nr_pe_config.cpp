@@ -1491,7 +1491,8 @@ bool read_chain(const std::string& path, ChainConfig& out) {
     if (const auto* r = section("temporal")) {
         TemporalSettings t;
         for (const auto& [key, value] : *r) parse_temporal_key(t, lower(key), value);
-        c.temporal_depth = t.enabled && t.interval >= 2 && t.force_depth_capture;
+        c.temporal_active = t.enabled && t.interval >= 2;
+        c.temporal_depth = c.temporal_active && t.force_depth_capture;
     }
 #endif
     c.hud.mode = g_hudfix_default;

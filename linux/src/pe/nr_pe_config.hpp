@@ -185,6 +185,7 @@ struct AntiLatencyConfig {
 };
 
 struct ChainConfig {
+    bool temporal_active = false;
     bool temporal_depth = false;
     uint32_t output_rect = 1;
     bool layered = false;               // [LayerN] sections were found

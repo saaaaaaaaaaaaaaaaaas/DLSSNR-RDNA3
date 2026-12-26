@@ -13,6 +13,7 @@ int main() {
         std::fclose(f);
         nr::pe::ChainConfig chain;
         assert(nr::pe::read_chain("temporal-roundtrip.ini",chain));
+        assert(chain.temporal_active == enabled);
         assert(chain.temporal_depth == (enabled && capture));
     }
 #endif

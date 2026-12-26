@@ -24,6 +24,27 @@ namespace nr::asi::hudcap {
 // Menu telemetry must follow FG providers even when no HUD FIX/Present NR layer is armed.
 // Cheap, throttled and safe when different presentation threads call it concurrently.
 void poll_frame_generation();
+
+// Limit the change to our copies. The game's predicate and comparison
+// value must be back in force before forwarding another operation.
+class CopyScope11 {
+    ID3D11DeviceContext* context;
+    ID3D11Predicate* predicate = nullptr;
+    BOOL value = FALSE;
+public:
+    explicit CopyScope11(ID3D11DeviceContext* ctx) : context(ctx) {
+        context->GetPredication(&predicate, &value);
+        if (predicate) context->SetPredication(nullptr, FALSE);
+    }
+    ~CopyScope11() {
+        if (!predicate) return;
+        context->SetPredication(predicate, value);
+        predicate->Release();
+    }
+    CopyScope11(const CopyScope11&) = delete;
+    CopyScope11& operator=(const CopyScope11&) = delete;
+};
+
 // The format group a CopyResource accepts between two textures (the typeless family: a game's TYPELESS frame beside a
 // typed swap chain is one group); every check whether a game's frame can be copied to or from ours asks this.
 int copy_group(DXGI_FORMAT f);
