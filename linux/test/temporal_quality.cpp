@@ -23,14 +23,217 @@ struct QualityTest: Test {
         ctx.upload(depth,z.data(),z.size()*4);
         ctx.upload(answer,src.data(),src.size()*4);
     }
-    void frame(nr::SeamlessHistory& hist,unsigned flags,unsigned age,bool cut=false,float release_alpha=0.f) {
+    void frame(nr::SeamlessHistory& hist,unsigned flags,unsigned age,bool cut=false,float release_alpha=0.f,bool fill=false,bool reverse=false) {
         nr::SeamlessHistory::Push p{w,h,0,uint32_t(hist.have&&!cut),1,1,.05f,.08f,1,0,0,0,0,age};
-        p.options=flags; p.release_alpha=release_alpha;
+        p.reversed_z=reverse; p.fill=fill; p.options=flags; p.release_alpha=release_alpha;
         ctx.one_shot([&](VkCommandBuffer cmd){hist.project(cmd,p);hist.finish(cmd,p,age==0);});
         ctx.download(answer,output.data(),output.size()*4);
         for(unsigned k=0;k<output.size();k++) {
             assert(std::isfinite(output[k]));
             if(k%4==3||cut) assert(output[k]==src[k]);
+        }
+    }
+    float stability_case(const char* shaders,int histories,unsigned effect,bool on) {
+        nr::SeamlessHistory hist;
+        unsigned flags=63u<<24;
+        hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
+        hist.stability=on?effect:0;
+        const unsigned center=(h/2)*w+w/2;
+        std::fill(mv.begin(),mv.end(),0.f);
+        std::fill(z.begin(),z.end(),.9f);
+        float base=effect==4?.01f:.2f;
+        std::fill(src.begin(),src.end(),base);
+        auto target=src;
+        auto paint=[&](unsigned i,float value){
+            for(unsigned k=0;k<3;k++) target[4*i+k]=value;
+        };
+        for(unsigned i=0;i<w*h;i++) {
+            if(effect==1 && std::abs(int(i%w)-int(w/2))<3) paint(i,.23f);
+            if(effect==4) paint(i,.02f);
+            if(effect==8 && i==center) paint(i,.35f);
+            if(effect==32) paint(i,.1f);
+        }
+        upload();ctx.upload(answer,target.data(),target.size()*4);frame(hist,flags,0);
+        if(effect==1) {
+            z[center]=.5f;upload();frame(hist,flags,1,false,0,true);
+            z[center]=.9f;
+        }
+        if(effect==4) src[4*center]=.013f;
+        if(effect==8 || effect==32) {
+            mv[2*(center+1)]=-2.f/w;
+            mv[2*(center+2)]=-2.f/w;
+        }
+        upload();
+        bool full=effect==2 || effect==16;
+        if(full) {
+            for(unsigned i=0;i<w*h;i++) {
+                if(effect==2) target[4*i+1]=.35f;
+                else paint(i,.4f);
+            }
+            ctx.upload(answer,target.data(),target.size()*4);
+        }
+        frame(hist,flags,full?0:effect==1?2:1,false,effect==2?.25f:0.f,effect==1);
+        float value=output[4*center+1];
+        upload();frame(hist,flags,1,true);
+        return value;
+    }
+    void running_test(const char* shaders,bool mismatch) {
+        nr::SeamlessHistory hist;
+        unsigned flags=(63u<<24)|(1u<<22);
+        hist.create(ctx,shaders,shown,answer,motion,depth,2,false,50,false,flags);
+        auto target=src;
+        // The floor at x=50 stays visible, with a narrow foreground limb
+        // passing beside it. Only compatible floor pixels can restore gain.
+        for(unsigned age=0;age<3;age++) {
+            for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++) {
+                unsigned i=y*w+x;
+                bool arm=x>=56 && x<=63;
+                bool patch=x>=46 && x<55;
+                z[i]=arm?.6f:patch||!mismatch?.95f:.85f;
+                mv[2*i]=0;
+                mv[2*i+1]=arm?0.f:-4.f/h;
+                for(int k=0;k<3;k++) {
+                    src[4*i+k]=arm?.05f:.25f;
+                    target[4*i+k]=arm?.05f:patch?.25f:.28f;
+                }
+                src[4*i+3]=target[4*i+3]=1;
+            }
+            upload();
+            if(!age) ctx.upload(answer,target.data(),target.size()*4);
+            frame(hist,flags,age);
+            float expected=age&&!mismatch?.28f:.25f;
+            assert(std::abs(output[4*((h/2)*w+50)]-expected)<.002f);
+            assert(std::abs(output[4*((h/2)*w+58)]-.05f)<.002f);
+        }
+    }
+    void second_skip_test(const char* shaders,bool mismatch) {
+        nr::SeamlessHistory hist;
+        unsigned flags=(63u<<24)|(1u<<22);
+        hist.create(ctx,shaders,shown,answer,motion,depth,2,false,50,false,flags);
+        // At age two, pixel 49 is uncovered. Pixel 35 was at the same
+        // offset from the edge on the last full frame.
+        for(unsigned age=0;age<3;age++) {
+            auto target=src;
+            for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++) {
+                unsigned i=y*w+x;
+                bool near=x>=40+7*age;
+                bool strip=x>=32&&x<40;
+                z[i]=near?.6f:(mismatch&&strip?.8f:.95f);
+                mv[2*i]=near?-7.f/w:0.f;
+                mv[2*i+1]=0.f;
+                for(int k=0;k<3;k++) {
+                    src[4*i+k]=near?.05f:.4f;
+                    target[4*i+k]=near?.05f:strip?.45f:.4f;
+                }
+                src[4*i+3]=target[4*i+3]=1;
+            }
+            upload();
+            if(!age) ctx.upload(answer,target.data(),target.size()*4);
+            frame(hist,flags,age,false,0.f,true);
+            float expected=age<2?.05f:mismatch?.4f:.45f;
+            assert(std::abs(output[4*((h/2)*w+49)]-expected)<.002f);
+        }
+    }
+    void halo_test(const char* shaders,int histories,bool moving) {
+        nr::SeamlessHistory hist;
+        unsigned flags=(63u<<24)|(1u<<22);
+        hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
+        // Dark foreground on the right, a narrow false shadow next to it,
+        // and uniform genuine NR darkening over the whole background.
+        auto target=src;
+        for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++) {
+            unsigned i=y*w+x;
+            bool near=x>=60;
+            z[i]=near?.6f:.95f;
+            mv[2*i]=0;
+            mv[2*i+1]=near&&moving?3.f/h:0;
+            for(int k=0;k<3;k++) {
+                src[4*i+k]=near?.05f:.4f;
+                target[4*i+k]=near?.03f:x>=54?.15f:.35f;
+            }
+            src[4*i+3]=target[4*i+3]=1;
+        }
+        for(unsigned age=0;age<3;age++) {
+            upload();
+            if(!age) ctx.upload(answer,target.data(),target.size()*4);
+            frame(hist,flags,age);
+            auto at=[&](unsigned x){return output[4*((h/2)*w+x)];};
+            assert(std::abs(at(57)-(moving?.346f:.15f))<.002f);
+            assert(std::abs(at(61)-.03f)<.001f);
+            assert(std::abs(at(30)-.35f)<.001f);
+        }
+    }
+    void slope_test(const char* shaders,int histories,bool protect,bool reverse) {
+        nr::SeamlessHistory hist;
+        unsigned flags=3u|(1u<<19)|(63u<<24)|(protect?1u<<22:0u);
+        hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
+        // A camera advancing parallel to a plane: inverse depth at each screen
+        // row is constant, but depth along the motion vector changes rapidly.
+        for(unsigned age=0;age<3;age++) {
+            auto target=src;
+            for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++) {
+                unsigned i=y*w+x;
+                src[4*i+3]=target[4*i+3]=1;
+                for(unsigned k=0;k<3;k++) {
+                    src[4*i+k]=.08f;
+                    target[4*i+k]=.12f;
+                }
+                float row=float(y+1)/h;
+                z[i]=1.f-.02f*row;
+                if(age && x>=w/2) z[i]=.5f;
+                if(reverse) z[i]=1.f-z[i];
+                mv[2*i]=0;
+                mv[2*i+1]=-12.f*row*row/h;
+            }
+            upload();
+            if(!age) ctx.upload(answer,target.data(),target.size()*4);
+            frame(hist,flags,age,false,.32f,true,reverse);
+            if(!age) continue;
+            float floor=output[4*((h-1)*w+12)], cut=output[4*((h-1)*w+w-10)];
+            printf("Slope histories=%d reverse=%d protection=%d age=%u floor=%g occluder=%g\n",histories,reverse,protect,age,floor,cut);
+            fflush(stdout);
+            assert(std::abs(cut-.08f)<.001f);
+            if(protect) assert(std::abs(floor-.12f)<.001f);
+        }
+    }
+    void ground_test(const char* shaders,int histories,bool protect) {
+        nr::SeamlessHistory hist;
+        unsigned flags=3u|(1u<<19)|(63u<<24)|(protect?1u<<22:0u);
+        hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
+        // Same chroma and unresolved depth: the floor moves down four pixels.
+        // A dark boot leaves the centre, while a second boot stays at the edge.
+        std::fill(z.begin(),z.end(),.7f);
+        for(unsigned age=0;age<3;age++) {
+            auto target=src;
+            for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++) {
+                unsigned i=y*w+x;
+                bool boot=y>=h-24 && ((!age && x>=40 && x<=50) || x>=80);
+                // Bottom left: a joint moves by 4.5 pixels per frame. The last
+                // row is stone but bilinear reprojection straddles the joint.
+                bool joint=x<24 && y>=h-9+age*9/2 && y<h-5+age*9/2;
+                bool dark=boot||joint;
+                for(int k=0;k<3;k++) {
+                    src[4*i+k]=dark?.023f:.055f;
+                    target[4*i+k]=dark?.002f:.055f;
+                }
+                src[4*i+3]=target[4*i+3]=1;
+                mv[2*i]=0;
+                mv[2*i+1]=boot?0.f:(x==78?8.f:x<24?-4.5f:-4.f)/h;
+            }
+            upload();
+            if(!age) ctx.upload(answer,target.data(),target.size()*4);
+            frame(hist,flags,age,false,.17f,true);
+            if(!age) continue;
+            auto bottom=[&](unsigned x){return output[4*((h-1)*w+x)];};
+            printf("Ground history=%d protection=%d age=%u left=%g revealed=%g offscreen=%g boot=%g\n",
+                   histories,protect,age,bottom(10),bottom(45),bottom(78),bottom(90));
+            fflush(stdout);
+            assert(std::abs(bottom(90)-.002f)<.001f);
+            if(protect) {
+                assert(std::abs(bottom(10)-.055f)<.001f);
+                assert(std::abs(bottom(45)-.055f)<.001f);
+                assert(std::abs(bottom(78)-.055f)<.001f);
+            }
         }
     }
     void release_test(const char* shaders,int histories,int fps,int n) {
@@ -167,6 +370,21 @@ int main(int argc,char** argv) {
         return 0;
     }
     QualityTest t(97,65);
+    for(int histories:{1,2}) for(unsigned effect=1;effect<=32;effect*=2) {
+        if(histories==1 && effect==1) continue;
+        float off=t.stability_case(argv[1],histories,effect,false);
+        float on=t.stability_case(argv[1],histories,effect,true);
+        printf("Stability histories=%d effect=%u off=%g on=%g\n",histories,effect,off,on);
+        fflush(stdout);
+        if(effect==8 || effect==16) assert(on<off-.001f);
+        else assert(on>off+.001f);
+    }
+    for(bool mismatch:{false,true}) t.running_test(argv[1],mismatch);
+    for(bool mismatch:{false,true}) t.second_skip_test(argv[1],mismatch);
+    for(int histories:{1,2}) for(bool moving:{false,true}) t.halo_test(argv[1],histories,moving);
+    for(int histories:{1,2}) for(bool protect:{false,true}) for(bool reverse:{false,true})
+        t.slope_test(argv[1],histories,protect,reverse);
+    for(int histories:{1,2}) for(bool protect:{false,true}) t.ground_test(argv[1],histories,protect);
     for(int histories:{1,2}) for(int fps:{30,60,120}) for(int n:{2,3,4})
         t.release_test(argv[1],histories,fps,n);
     for(int histories:{1,2}) {

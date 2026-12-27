@@ -24,13 +24,10 @@ Texture2D<float> Reactive : register(t6);
 // (at 1x: the motion pass' inputs and outputs - its checks done here, one render pixel this output pixel)
 Texture2D<float4> PrevMotion : register(t8);
 Texture2D<float4> PrevMda : register(t9);
-Texture2D<float2> PrevEnv : register(t10);
 RWTexture2D<float4> AuxOut : register(u3);
-RWTexture2D<float2> EnvOut : register(u4);
 #define MC_MDA MotionDepthClip
 #define MC_PREVMDA PrevMda
 #define MC_PREVMOTION PrevMotion
-#define MC_PREVENV PrevEnv
 #include "motion_core.hlsli"
 #endif
 VKFMT(HISTFMT) RWTexture2D<float4> History : register(u0);
@@ -40,6 +37,26 @@ Texture2D<float2> PrevStab : register(t7);  // (x the stability level, y the ant
 Texture2D<float> PrevStab : register(t7);
 #endif
 VKFMT(OUTFMT) RWTexture2D<float4> Output : register(u1);
+// (the temporal clip box: the luma's moments over the frames - the last frame's and this one's (RG16F): x its mean, y
+// its square's. D3D12 and D3D11 at t10 / u4 (the 1x upscale's - the luma envelope's once), Vulkan at t8 / u3)
+// NR transports signed edits. Keep the existing history layout and avoid
+// the optional moments buffers and linear-light RGB blend.
+#define UP_MOM 0
+bool upOn(uint b) { return false; }
+// (the linear blend's: the encoded colour - Reinhard by the brightest channel, then ^ encodePower - in linear light and
+// back, the exposure cancelling out; upBits 8, Reinhard's: the power alone undone - a square and a square root, the HDR
+// peaks still bounded by Reinhard: no flashes from one bright sample)
+float3 toLin(float3 t) {
+    t = saturate(t);
+    t = encodePower == 0.5 ? t * t : pow(t, 1.0 / encodePower);
+    if (hdr > 0.5 && !upOn(8u)) t = t / max(1.0 - max(t.r, max(t.g, t.b)), 1.0 / 4096.0);
+    return t;
+}
+float3 fromLin(float3 c) {
+    c = max(c, 0.0);
+    if (hdr > 0.5 && !upOn(8u)) c = c / (1.0 + max(c.r, max(c.g, c.b)));
+    return encodePower == 0.5 ? sqrt(c) : pow(c, encodePower);
+}
 #if ANTI_SHIMMER
 VKFMT("rg8") RWTexture2D<float2> StabOut : register(u2);
 #else
@@ -180,14 +197,24 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
         if (i != 4) { hf3 dc = cc[i] - cc[4]; m1h += dc; m2h += dc * dc; }
     }
     hf lmnh = ymn.x, lmxh = ymx.x;
+    // (upBits 128, the thin-feature lock (on by default): a line one sample thin - the centre above or below both its
+    // neighbours on an axis or a diagonal, by a real step and against the 3 x 3's range. Found here, while the 3 x 3 is
+    // in registers - one float kept for the clip and the blend below, not the 9 samples until then)
+    float lockF = 0.0;
+    [branch] if (upOn(128u) && mlen < 4.0) {  // (at rest or slow, up to 4 output pixels a frame - moving, the samples land
+        // on a far rail or a lane line only now and then, and unlocked it breaks into dashes that crawl along it)
+        hf lc0 = cc[4].x;
+        hf4 la = hf4(cc[3].x, cc[1].x, cc[0].x, cc[2].x), lb = hf4(cc[5].x, cc[7].x, cc[8].x, cc[6].x);
+        hf4 rg = max(min(lc0 - la, lc0 - lb), min(la - lc0, lb - lc0));
+        float ridge = (float)max(max(rg.x, rg.y), max(rg.z, rg.w));
+        lockF = saturate(ridge / max((float)(lmxh - lmnh), 0.02) * 2.0) * saturate(ridge * 25.0);
+    }
 #if FUSED_MOTION
     // (1x: the motion pass' checks here - the 3x3 the tile's around this pixel (b0 = id), its luma the YCoCg's Y; written
     // for the next frame's, every pixel, before any return)
     float4 axF;
-    float2 envF;
-    motionCore(uv, mda4, (float)cc[4].x, (float)lmnh, (float)lmxh, axF, envF);
+    motionCore(uv, mda4, (float)cc[4].x, (float)lmnh, (float)lmxh, axF);
     AuxOut[id] = axF;
-    EnvOut[id] = envF;
 #endif
     float gx = (float)((cc[2].x + (hf)2.0 * cc[5].x + cc[8].x) - (cc[0].x + (hf)2.0 * cc[3].x + cc[6].x));
     float gy = (float)((cc[6].x + (hf)2.0 * cc[7].x + cc[8].x) - (cc[0].x + (hf)2.0 * cc[1].x + cc[2].x));
@@ -218,6 +245,7 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
         float4 w4 = exp2(kn * (r2 - ke * dt4 * dt4));
         sg = c00 * (hf)w4.x + c10 * (hf)w4.y + c01 * (hf)w4.z + c11 * (hf)w4.w;
         wg = w4.x + w4.y + w4.z + w4.w;
+        // Keep signed log edits in their native domain even for strong positive gains.
     }
     float3 cg = (float3)sg / max(wg, 1e-6);
     float cf = saturate(wg);
@@ -225,10 +253,38 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
     float dcur = cur.x - cs2.x;  // (fused sharpening: the new frame's detail - its narrow estimate over its smooth one)
     float2 puv = uv - 0.5 * mda4.xy;
     if (debugView > 0.5 && debugView < 1.5) { put(id, float3(saturate(abs(0.5 * mda4.xy * os) * 64.0), 0.0), float2(0.0, 0.5), 1.0); return; }
+    // (debug view 7, the jitter: a plot in the top right corner - this frame's jitter a red dot, the last ~30 frames'
+    // fading white, kept in the history there. A sequence as FSR expects: dots spread evenly over the box; one dot, a
+    // line or a cluster: the game's jitter missing, or not reaching DittoSR as it should. The rest of the image as usual)
+    [branch] if (debugView > 6.5 && debugView < 7.5) {
+        float bs = floor(192.0 * os.y / 1080.0), mg = floor(16.0 * os.y / 1080.0);
+        float2 pp = float2(id) + 0.5 - float2(os.x - mg - bs, mg);
+        if (all(pp >= 0.0) && all(pp < bs)) {
+            float2 dp = 0.5 * bs + jit * (bs - 2.0 * mg);
+            float rd = max(1.5, bs / 64.0);
+            float now = 1.0 - smoothstep(rd - 1.0, rd + 0.5, length(pp - dp));
+            float trail = reset > 0.5 ? now : max(PrevOutput.Load(int3(id, 0)).r * 0.94, now);
+            float axes = abs(pp.x - 0.5 * bs) < 0.5 || abs(pp.y - 0.5 * bs) < 0.5 ? 0.2 : 0.0;
+            float edge = any(pp < 1.0) || any(pp > bs - 1.0) ? 0.6 : 0.0;
+            History[id] = float4(trail.xxx, 0.0);
+            StabOut[id] = 0.0;
+#if UP_MOM
+            MomOut[id] = 0.0;
+#endif
+            float3 v = max(0.05 + 0.85 * trail, axes + edge).xxx;
+            Output[id] = float4(lerp(v, float3(1.0, 0.15, 0.15), now), 1.0);
+            return;
+        }
+    }
     bool off = any(puv < 0.0) || any(puv > 1.0);
     if (reset > 0.5 || off) {  // (no history: the disocclusion's fill, else the smooth estimate)
         float3 fill;
+#if UP_MOM
+        MomOut[id] = float2(cs2.x, cs2.x * cs2.x);
+#endif
         put(id, rgb(inTile && spatial(q, t0, tw, fill) ? fill : cs2), float2(0.0, 0.5), e);
+        // (debug views 5 and 6: no history to compare - magenta)
+        if (debugView > 4.5 && debugView < 6.5) Output[id] = float4(1.0, 0.0, 1.0, 1.0);
         return;
     }
     // the motion pass's, at render size: x = the motion's change against its neighbours' (rj), y = the disocclusion
@@ -248,6 +304,7 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
     }
     float3 hl, hy = ycc(hist(puv, hl));
     hl = ycc(hl);
+    float3 hyRaw = hy;  // (debug views 5 and 6: the history moved by the motion vectors, before its clip)
     // (the stability level where the pixel was)
 #if ANTI_SHIMMER
     float2 sp2 = PrevStab.SampleLevel(linearClamp, puv, 0.0);
@@ -260,9 +317,42 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
     float rest = gammaRest > 0.0 ? gammaRest : 1.5;
     float gam = lerp(rest, motionGamma, saturate(mlen * 0.25)) * (1.0 - 0.5 * dz);
     gam *= 1.0 - 0.6 * rj;
-    // (stable and at rest, a wider box - the jittered samples' own spread no longer cuts the history)
-    gam *= 1.0 + 0.35 * sp * (1.0 - saturate(mlen));
+    // (the thin-feature lock, at rest or slow - fading out by 4 output pixels a frame -, stable or not: the line's box
+    // twice as wide and less of each new frame - the jittered samples that miss it no longer clip and pull it away in
+    // turn - FSR's locks. 0.7.1, with ramp_hi 2: harness, the wires panned 1 px/frame at 2x, shimmer 4.26 -> 2.46; the
+    // grass at 3 px/frame, 2.3x, 2.62 -> 2.34; the moving object 31.70 -> 31.39 dB. ramp_hi 4: 2.36, 2.08 and 30.96 dB)
     // (moving: the box mean +- gamma sigma within the samples' own range - min / max, as far as the pixel moves)
+#if !UP_MOM
+    float chg = saturate((abs(m1.x - hl.x) / (sig.x + 0.03) - 0.5 * (1.0 + 2.0 * saturate(ratio - 1.5))) * 1.2);
+    float lockK = 0.0;
+    gam = lerp(gam, min(gam, 1.0), chg);
+#else
+    // (the temporal clip box: at rest and stable, the box's luma about its mean over the frames and as wide as the
+    // frames' spread at least - each frame's jittered 3 x 3 no longer moves the box, the history's thin detail no longer
+    // clipped in turn; the running mean 0.1 of each frame then, the frame alone where moving or cut. Harness, still
+    // grass: 3x 33.40 -> 34.84 dB, its shimmer 1.56 -> 1.28; 1x 39.32 -> 39.56 dB, 1.74 -> 1.59)
+    // (the last moments read only at rest and stable - where the box uses them)
+    float2 pm = 0.0;
+    [branch] if (upOn(1u) && sp > 0.0 && mlen < 1.0) pm = PrevMom.SampleLevel(linearClamp, puv, 0.0);
+    // (the particles' response - a texture swapped under the pixel, a flipbook fire or smoke at its own rate: the 3 x 3's
+    // mean against the history's low frequencies (hl, ~3 pixels), by the samples' spread - with the jitter alone both
+    // low-passed, they agree; a new texture moves them apart. There the box narrows toward 1 sigma - no lock, no temporal
+    // box - and the old texture is clipped, not blended in. The threshold up x 3 by 2x: below the render's sampling the
+    // 3 x 3's mean wobbles with the jitter itself. Harness, the fire at rest, 1x: 39.1 -> 43.5 dB, FSR 45.5; the
+    // still grass's shimmer 1.16 -> 1.47 - at x 2 (0.5); x 1.2 (0.3) now, softer: the fire 42.5 dB, the grass 1.32)
+    float chg = saturate((abs(m1.x - hl.x) / (sig.x + 0.03) - 0.5 * (1.0 + 2.0 * saturate(ratio - 1.5))) * 1.2);
+    float lockK = lockF * (1.0 - saturate(mlen * 0.25)) * (1.0 - chg);
+    gam *= 1.0 + lockK;
+    gam = lerp(gam, min(gam, 1.0), chg);
+    float tmY = m1.x, tm2 = m1.x * m1.x + sig.x * sig.x;
+    {
+        float rf = sp * (1.0 - saturate(mlen)) * (pm.y > 0.0 ? 1.0 : 0.0) * (upOn(1u) ? 1.0 : 0.0) * (1.0 - chg);  // (upBits 1 off: the frame's box alone)
+        float wM = lerp(1.0, 0.1, rf);
+        tmY = lerp(pm.x, tmY, wM), tm2 = lerp(pm.y, tm2, wM);
+        float tsg = sqrt(max(tm2 - tmY * tmY, 0.0));
+        m1.x = lerp(m1.x, tmY, rf), sig.x = lerp(sig.x, max(sig.x, tsg), rf);
+    }
+#endif
     float3 blo = m1 - gam * sig, bhi = m1 + gam * sig;
     float mm = motionMinMax * saturate(mlen * 0.5);
     blo = lerp(blo, max(blo, (float3)ymn), mm); bhi = lerp(bhi, min(bhi, (float3)ymx), mm);
@@ -282,7 +372,9 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
     // taps' own detail sharpened in hist(), bounded by their range, did as well but cost 0.3 ms on a 2 CU RDNA 2 - its
     // registers)
     float2 rf = frac(puv * os - 0.5), rl = 4.0 * rf * (1.0 - rf);
-    float dk = 1.0 + historySharpen * 0.5 * (rl.x + rl.y);
+    // (x (1 + 2 lockK): a locked thin line takes less of each new frame, each resampling softening it the more - the
+    // tiles' lines, across their own direction at 1.8 px/frame: 30.96 -> 31.05 dB at 2x, 32.23 -> 32.52 at 1.5x)
+    float dk = 1.0 + historySharpen * (1.0 + 2.0 * lockK) * 0.5 * (rl.x + rl.y);
     // (the extra held within the samples' range - past it, it grew into the tiles' zone plate over the frames)
     float3 dtl = (hy - hl) * (1.0 - smoothstep(1.0, 2.5, t)), bse = hcc + dtl;
     float3 lo = min(bse, min(hcc, (float3)ymn)), hi = max(bse, max(hcc, (float3)ymx));
@@ -319,6 +411,7 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
     float un = lerp(up, sIn, 0.5 * landw);
     a *= 1.0 - antiShimmer * (1.0 - abs(un)) * sp * saturate(2.0 - 2.0 * t);
 #endif
+    a *= 1.0 - 0.6 * lockK;  // (the thin-feature lock: less of each new frame)
     a = lerp(a, 0.6, dz);
     // the reaction: the history outside the samples' range by t - something changed - the new frame by it
     // (with much of the image changed the reaction goes further: the new frame up to 0.95)
@@ -328,7 +421,7 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
     // (the game's reactive mask: particles, transparencies without motion of their own - more of the new frame)
     // (none from the game: the motion pass's derived one - the luma changed beyond what the jitter explains)
     float rv = 0.0;
-    if (hasReactive > 0.5) rv = max(saturate(Reactive.SampleLevel(linearClamp, uv, 0.0) * reactiveScale), ax.z);  // (ax.z: the envelope's alone then)
+    if (hasReactive > 0.5) rv = max(saturate(Reactive.SampleLevel(linearClamp, uv, 0.0) * reactiveScale), ax.z);  // (ax.z: the derived one)
     else rv = ax.z;
     a = max(a, rv);
     // (the stability for the next frame: 0 where the history was cut, else one step up. Above 2x at rest, a step only
@@ -337,10 +430,13 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
     // after a cut converges)
     bool cut = t > 1.25 || rj > 0.5 || dz > 0.5 || gch > 0.5 || rv > 0.5;
     float3 res = rgb(lerp(hy, cur, saturate(a)));
+    // (upBits 2: the blend in linear light - the box, the clip and the reactions encoded as before)
+    if (upOn(2u)) res = fromLin(lerp(toLin(rgb(hy)), toLin(rgb(cur)), saturate(a)));
     // (very bright: the box, the clip and the fill are per YCoCg component - a saturated bright colour (an orange
     // light strip) at their corners came out with a channel above every sample's, near 1 encoded: decoded many times the
     // light, a flash the bloom spreads (Cyberpunk's club light bars flashed in bursts, the camera swaying). Each channel
-    // no higher than the brightest sample's brightest one - the samples read again from the tile, not kept in registers.
+    // no higher than the brightest sample's brightest one - the samples read again from the tile, not kept in registers
+    // (kept from the 3 x 3's first pass, one float more live: 4 - 6 % slower on a 2 CU Radeon iGPU).
     // It replaces 0.3.0's flash fix - the detail held within the samples' range where bright - and history_sharpen off
     // there: without them the harness' bright sky sparkled less (25.5 -> 21.2 at 2x), 0.08 ms less on a 2 CU RDNA 2)
     float rb = max(res.r, max(res.g, res.b));
@@ -350,6 +446,9 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
         [unroll] for (int i = 0; i < 9; i++) smx = max(smx, mxc((float3)gsTile[o0 + (i / 3) * TILE + i % 3]));
         res = lerp(res, min(res, smx), smoothstep(0.8, 0.9, rb));
     }
+#if UP_MOM
+    MomOut[id] = float2(tmY, tm2);  // (the moments for the next frame)
+#endif
     bool landed = hr <= 0.0 || cf > 0.15 * hr || mlen > 1.0;
     float stab = cut ? 0.0 : min(sp + (landed ? stabStep : 0.0), 1.0);
 #if ANTI_SHIMMER
@@ -357,8 +456,22 @@ void main(uint2 id : SV_DispatchThreadID, uint2 gid : SV_GroupID, uint li : SV_G
 #else
     float2 stab2 = float2(stab, 0.5);
 #endif
-    if (debugView > 1.5) {  // (the history as usual, the output a view of the decision)
+    if (debugView > 1.5 && debugView < 6.5) {  // (the history as usual, the output a view of the decision)
         float3 v = debugView < 2.5 ? saturate(a).xxx : debugView < 3.5 ? sp.xxx : float3(saturate(t - 1.0), cut ? 1.0 : 0.0, cf);
+        // (5, the reprojection error: the moved history against the new frame, before any clip - black where they
+        // agree, blue to red as they part (red: 1/8 of the encoded range and more), over the image dimmed. At rest a
+        // faint grain on fine detail is the jitter's aliasing; outlines along moving edges: motion vectors off)
+        if (debugView > 4.5 && debugView < 5.5) {
+            float er = saturate(8.0 * length((hyRaw - cur) * float3(1.0, 0.5, 0.5)));
+            float3 ht = saturate(float3(1.5 - abs(4.0 * er - 3.0), 1.5 - abs(4.0 * er - 2.0), 1.5 - abs(4.0 * er - 1.0)));
+            v = 0.25 * saturate(cur.x) + ht * smoothstep(0.1, 0.3, er);
+        }
+        // (6, the warp: the two lumas' mean in grey, the moved history's excess red, the new frame's cyan (x 4) - grey
+        // where the motion vectors carry the history onto the frame; red and cyan fringes on the side each lags or leads)
+        if (debugView > 5.5) {
+            float mY = 0.5 * (hyRaw.x + cur.x), dY = 2.0 * (hyRaw.x - cur.x);
+            v = saturate(float3(mY + dY, mY - dY, mY - dY));
+        }
         History[id] = hstore(id, res, stab);
         StabOut[id] = stab2;
         Output[id] = float4(v, 1.0);

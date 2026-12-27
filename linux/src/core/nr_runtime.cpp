@@ -3166,7 +3166,14 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             (uint32_t(cfg.disocclusion_protection)<<22) |
             (uint32_t(cfg.temporal_prediction)<<23);
         const uint32_t strength=uint32_t(std::clamp(cfg.fg_strength,0.f,1.f)*63.f+0.5f);
-        const uint32_t display=cfg.fg_mode==1 && effects && strength ?
+        const uint32_t stability=cfg.fg_mode==1 && strength ? (
+            (uint32_t(cfg.background_lighting_cache)<<0) |
+            (uint32_t(cfg.motion_compensated_release)<<1) |
+            (uint32_t(cfg.dark_region_confidence)<<2) |
+            (uint32_t(cfg.bidirectional_motion_validation)<<3) |
+            (uint32_t(cfg.temporal_derivative_limiter)<<4) |
+            (uint32_t(cfg.adaptive_darkening_limit)<<5)) : 0;
+        const uint32_t display=cfg.fg_mode==1 && (effects || stability) && strength ?
             effects | (strength<<24) | (uint32_t(std::clamp(c.reuse_every,2,4)-2)<<30) : 0;
         const uint32_t options=display | uint32_t(cfg.noise_aware_history) |
             (uint32_t(cfg.shadow_residual)<<1) |
@@ -3193,9 +3200,17 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if(seamless->settings!=settings) seamless->have=false;
         seamless->settings=settings;
         auto& cadence=impl_->seamless_clock?impl_->seamless_clock->features[temporal->feature]:seamless->cadence;
-        // History encodings and per-phase statistics must not leak between A/B settings.
-        if(seamless->options!=options || (cfg.network_history&&seamless->interval!=uint32_t(c.reuse_every)))
+        // Bits 20..31 and stability control display filters. Auto XeFG can lose
+        // and regain its report across a stall. Invalidating history on a skip
+        // would leave no NR edit to show and also discard the network anchor.
+        constexpr uint32_t history_options=(1u<<20)-1u;
+        const bool history_changed=((seamless->options^options)&history_options)!=0u;
+        if(seamless->have && (seamless->stability!=stability || seamless->options!=options))
+            nr::logf("[nr] Temporal options %08x -> %08x, stability %u -> %u, phase %u, history bits changed=%u",
+                     seamless->options,options,seamless->stability,stability, unsigned(cadence.phase), unsigned(history_changed));
+        if(history_changed || (cfg.network_history&&seamless->interval!=uint32_t(c.reuse_every)))
             seamless->have=false;
+        seamless->stability=stability;
         seamless->options=options;
         seamless->interval=c.reuse_every;
         reconstruction_phase=cadence.phase;

@@ -302,6 +302,17 @@ bool draw_renodx(A& a, Route route, bool running, const std::function<void()>& s
             if (std::strcmp(k.group, g) != 0 || !on_route(k.name, route) || (keep && !keep(k.name))) continue;
             if (!running && std::strcmp(k.name, "Enabled") != 0) continue;
             if (std::strncmp(k.name, "NRFrameReuse", 12) == 0) continue;   // the layer page's Frame reuse group (draw_frame_reuse)
+#if NR_ARCH_RDNA3
+            if (std::strcmp(g, "Ditto Relight") == 0) {
+                // Keep camera calibration and per-band overrides available through the INI.
+                if (std::strcmp(k.name,"NRDittoRelight") != 0 &&
+                    std::strcmp(k.name,"NRReconstructionLight") != 0 &&
+                    (value_of("NRDittoRelight") == 0.f ||
+                     (std::strcmp(k.name,"NRDittoAO") != 0 && std::strcmp(k.name,"NRDittoGI") != 0 &&
+                      std::strcmp(k.name,"NRDittoBeforeNR") != 0 && std::strcmp(k.name,"NRDittoSamples") != 0)))
+                    continue;
+            }
+#endif
             bool off = false;   // greyed out: the value is kept but does nothing now
             if (std::strncmp(k.name, "NRDitto", 7) == 0 || std::strncmp(k.name, "NRReconstruction", 16) == 0)
                 off = value_of("NRLookUpsample") != 4.f ||
@@ -346,6 +357,9 @@ bool draw_renodx(A& a, Route route, bool running, const std::function<void()>& s
         int pass = 0;   // "Pass 2", "Pass 3", "Pass 4 and later"
         if (std::strncmp(g, "Pass ", 5) == 0) pass = g[5] - '0';
         if (pass) continue;   // drawn inside Passes (legacy)
+#if NR_ARCH_RDNA3
+        if (std::strcmp(g, "Ditto Relight") == 0 && value_of("NRLookUpsample") != 4.f) continue;
+#endif
         bool any = false;   // a group with nothing left to show (the .asi's layer page) gets no header
         for (int i = 0; i < kCount && !any; ++i)
             any = std::strcmp(kKeys[i].group, g) == 0 && on_route(kKeys[i].name, route) && (!keep || keep(kKeys[i].name)) &&

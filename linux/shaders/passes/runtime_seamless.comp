@@ -58,10 +58,12 @@ layout(push_constant) uniform Push {
     uint round_u8, age;
     layout(offset=56) float release_alpha;
 #ifdef NR_TEMPORAL_PAIR
+    layout(offset=64) uint stability;
     layout(offset=80) uint samples;
     uint older_valid, flow_enabled, flow_divisor;
 #else
     layout(offset=60) uint samples;
+    layout(offset=64) uint stability;
 #endif
 #ifdef NR_TEMPORAL_PAIR
 #ifdef NR_FUSED_HISTORY
@@ -73,6 +75,9 @@ layout(push_constant) uniform Push {
 #endif
 } pc;
 
+const uint BACKGROUND_CACHE=1u, MOTION_RELEASE=2u, DARK_CONFIDENCE=4u,
+           BIDIRECTIONAL=8u, DERIVATIVE_LIMIT=16u, DARKENING_LIMIT=32u;
+bool stable_option(uint mask) { return (pc.stability&mask)!=0u; }
 const uint DARK_EXPOSURE_GUARD=1u<<19;
 const uint ADAPTIVE_CHROMA=1u, HYBRID_LIGHTING=2u, PHASE_CORRECTION=4u,
            ADAPTIVE_FILL=8u, BLEND_HISTORIES=16u;
@@ -148,6 +153,30 @@ float exposure_ratio(vec3 current,vec3 previous) {
     return clamp((luma(current)+bias)/(luma(previous)+bias),0.125,8.0);
 }
 #include "include/seamless/quality.glsl"
+#include "include/seamless/fg.glsl"
+#include "include/seamless/stability.glsl"
+// Forward camera motion changes the depth of a tracked point on the road.
+// Device depth on a projected plane is affine in screen coordinates. Only
+// accept that slope when both endpoints also agree across frames at fixed UVs.
+float tracking_depth(ivec2 p,vec2 q,float z) {
+    if(!enabled(PROTECT) || pc.age==0u || pc.has_depth==0u || pc.depth_tolerance<=0.) return z;
+    vec2 v=q-vec2(p);
+    if(dot(v,v)<4.) return z;
+    ivec2 t=bounded(ivec2(round(q)));
+    float old=texelFetch(previous_guide,t,0).a;
+    if(depth_weight(z,old)>=1.) return z;
+    float end=depth_at(t);
+    float start=texelFetch(previous_guide,p,0).a;
+    if(!(depth_weight(end,old)>.9 && depth_weight(z,start)>.9)) return z;
+    float a=pc.reversed_z!=0u?z:1.-z, b=pc.reversed_z!=0u?end:1.-end;
+    if(!(b>0. && b<a && b>a*.65)) return z;
+    // Sample opposite sides of the midpoint to cancel integer rounding.
+    ivec2 m=(p+t)/2;
+    float mid=.5*(depth_at(m)+depth_at(p+t-m));
+    float error=abs(mid-.5*(z+end));
+    float trust=1.-smoothstep(.25,.75,error/max(.00001,pc.depth_tolerance*a));
+    return mix(z,end,trust*fg_strength());
+}
 float input_change(ivec2 p,vec3 c) {
     vec2 q=vec2(p)+vector_at(p);
     if(any(isnan(q))||any(isinf(q))||!inside(q)) return 3;
@@ -166,6 +195,7 @@ void reproject(ivec2 p) {
     if(pc.valid==0u) {empty_projection(p);return;}
     vec3 c=color_at(p);float d=depth_at(p);vec2 q=vec2(p)+vector_at(p);
     if(any(isnan(q))||any(isinf(q))||!inside(q)) {empty_projection(p);return;}
+    float tracked=tracking_depth(p,q,d);
     ivec2 base=ivec2(floor(q));vec2 f=fract(q);
     vec3 detail=vec3(0),tone=vec3(0);vec4 target=vec4(0),stats=vec4(0);
     float dw=0,tw=0;
@@ -174,7 +204,10 @@ void reproject(ivec2 p) {
         vec4 g=texelFetch(previous_guide,t,0),e=texelFetch(previous_residual,t,0);
         vec4 low=texelFetch(previous_tone,t,0),a=texelFetch(previous_target,t,0),h=texelFetch(previous_statistics,t,0);
         float bil=(x==0?1-f.x:f.x)*(y==0?1-f.y:f.y);
-        float surface=depth_weight(d,g.a)*color_weight(c,g.rgb);
+        float color=color_weight(c,g.rgb);
+        if(stable_option(DARK_CONFIDENCE) && color<1.) color=max(color,shadow_trust(p,c,g.rgb));
+        float surface=depth_weight(tracked,g.a)*color;
+        if(pc.age!=0u && reject_shadow(c,g.rgb,low.rgb,e.rgb)) continue;
         float wt=bil*surface*clamp(low.a,0,1);
         if(!finite3(low.rgb)||!finite3(a.rgb)) wt=0;
         // A brightness change alone does not reject the lighting field. Fine
@@ -196,7 +229,11 @@ vec4 fresh_low(ivec2 p) {
     vec3 c=color_at(p);float d=depth_at(p),ws=0,mean=0,mean2=0;vec3 sum=vec3(0);
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
         ivec2 t=bounded(p+ivec2(x,y));vec4 raw=imageLoad(fresh_gain,t);
-        float w=exp(-0.5*float(x*x+y*y))*depth_weight(d,depth_at(t))*color_weight(c,color_at(t))*raw.a;
+        vec3 donor=color_at(t);
+        // Separate the lighting field before computing the compensating detail.
+        // Otherwise partial detail confidence exposes the neighbour’s dark gain.
+        if(reject_shadow(c,donor,raw.rgb,vec3(0))) continue;
+        float w=exp(-0.5*float(x*x+y*y))*depth_weight(d,depth_at(t))*color_weight(c,donor)*raw.a;
         float l=dot(raw.rgb,kLuma);sum+=w*raw.rgb;mean+=w*l;mean2+=w*l*l;ws+=w;
     }
     if(ws<1e-5) return vec4(0);
@@ -228,14 +265,15 @@ vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance) {
     }
     for(int r=0;r<2;r++) for(int i=0;i<8;i++) {
         ivec2 t=bounded(p+dir[i]*(r==0?4:24));vec4 g=imageLoad(projected_tone,t),a=imageLoad(projected_target,t);
-        float w=depth_weight(d,depth_at(t))*color_weight(c,color_at(t))*g.a/(1.0+float(r));
+        vec3 donor=color_at(t);
+        if(reject_shadow(c,donor,a.rgb,vec3(0))) continue;
+        float w=depth_weight(d,depth_at(t))*color_weight(c,donor)*g.a/(1.0+float(r));
         // A hole may borrow lighting from a compatible current surface, but not
         // stale neural chroma/detail. Filled fields never gain detail confidence.
         sum+=vec3(dot(a.rgb,kLuma))*w;vs+=a.a*w;ws+=w;
     }
     variance=ws>1e-5?vs/ws:0;return ws>1e-5?sum/ws:vec3(0);
 }
-#include "include/seamless/fg.glsl"
 void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool full) {
     vec4 old=imageLoad(projected_tone,p),h=imageLoad(projected_statistics,p);
     bool trusted=pc.valid!=0u&&old.a>0.05;
@@ -275,7 +313,28 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
     if(pc.release_alpha>1e-6 && trusted) {
         float trust=smoothstep(.25,.9,old.a)*(1.-smoothstep(.1,.5,change));
         vec3 released=mix(old.rgb,anchor.rgb,pc.release_alpha);
+        if(stable_option(MOTION_RELEASE)) {
+            float consistency=1.-silhouette(p,vector_at(p));
+            float follow=consistency*fg_strength();
+            // A fresh NR target arrives only once per interval. Compensate for
+            // the lag on coherent motion, with less catch-up between refreshes.
+            // Scale elapsed time in the exponential response to retain FPS scaling.
+            float dt=pc.release_alpha;
+            float steps=full?2.:1.65;
+            dt=1.-pow(max(0.,1.-dt),steps);
+            released=mix(released,motion_release(old.rgb,anchor.rgb,c,dt),follow);
+            trust=max(trust,follow*smoothstep(.35,.9,old.a)*(1.-smoothstep(.15,.6,change)));
+        }
         filtered=mix(filtered,released,trust);
+    }
+    if(trusted && stable_option(DERIVATIVE_LIMIT)) {
+        // Bound the first difference of the NR edit only. Real lighting
+        // changes and unreliable motion release the bound immediately.
+        float trust=smoothstep(.4,.95,old.a)*(1.-smoothstep(.06,.32,change));
+        float stepY=dot(filtered-old.rgb,kLuma);
+        float budget=.045+.12*clamp(pc.release_alpha,0.,1.);
+        float correction=clamp(stepY,-budget,budget)-stepY;
+        filtered+=vec3(correction*trust*fg_strength()*(1.-silhouette(p,vector_at(p))));
     }
     if(!finite3(filtered)) filtered=vec3(0);
     float tone_conf=full?detail_conf:old.a;
@@ -379,6 +438,15 @@ void main() {
         if(enabled(MULTISCALE) && t.a>.05) outc+=band_delta(p);
         if(enabled(GLOBAL_PHASE)) outc=apply_global(p,outc);
         if(enabled(PHASE_CORRECTION)) outc=correct_phase(p,src.rgb,outc);
+        if(pc.age!=0u && pc.valid!=0u && stable_option(DARKENING_LIMIT)) {
+            float loss=luma(src.rgb)-luma(outc);
+            if(loss>.002) {
+                float risk=max(1.-smoothstep(.05,.8,t.a),silhouette(p,vector_at(p)));
+                float amount=risk*fg_strength()*smoothstep(.02,.35,loss/(luma(src.rgb)+.01));
+                outc=mix(outc,src.rgb,.55*amount);
+            }
+        }
+        if(enabled(PROTECT)) outc=guard_halo(p,src.rgb,outc);
         if(pc.round_u8!=0u) outc=round(clamp(outc,0,1)*255)/255;
         if(pc.visualize!=0u) outc=mix(vec3(1,0,0),vec3(0,1,0),min(d.a,t.a));
         imageStore(answer,p,vec4(finite3(outc)?outc:src.rgb,src.a));return;
@@ -413,9 +481,24 @@ void main() {
                 vec3 safe=clamp(donor.rgb,a.rgb-.065,a.rgb+.065);
                 a.rgb=mix(a.rgb,safe,donor.a*fg_strength());
             }
+#ifdef NR_TEMPORAL_PAIR
+            if(stable_option(BACKGROUND_CACHE) && pc.fill!=0u && pc.valid!=0u) {
+                vec4 cached=imageLoad(projected_statistics,p);
+                if(cached.a<0.) a.rgb+=fg_strength()*(-cached.a)*clamp(cached.rgb-a.rgb,vec3(-.15),vec3(.25));
+            }
+            if(pc.age==2u && enabled(PROTECT)) {
+                vec4 light=imageLoad(projected_statistics,p);
+                // Limit the lift to a quarter stop. Keep current chroma and detail.
+                a.rgb+=fg_strength()*max(light.a,0.)*clamp(dot(light.rgb-a.rgb,kLuma),0.,.25);
+            }
+#endif
             d=vec4(0);
         } else if(enabled(PROTECT)&&d.a>0&&d.a<.95) {
             d.a*=1-fg_strength()*silhouette(p,vector_at(p))*(1-smoothstep(.25,.95,d.a));
+        }
+        if(stable_option(BIDIRECTIONAL) && d.a>0.) {
+            float confidence=motion_reliability(p,vector_at(p));
+            d.a*=mix(1.,confidence,fg_strength());
         }
         if(d.a>0.0) {
             if(enabled(REACTIVE)) d.a*=reactive_weight(p,src.rgb);

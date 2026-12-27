@@ -5,10 +5,13 @@
 namespace nr::pe { void log(const char*,...) {} }
 int main() {
     nr::TemporalSettings t;
-    assert(t.release_ms == 0);
+    assert(t.release_ms == 100 && t.fg_mode == 2 && t.fg_strength == 1.f);
+    assert(t.shadow_residual && t.noise_aware_history && t.dark_exposure_guard);
+    assert(t.detail_continuity && t.adaptive_nr_transition && t.disocclusion_protection && t.temporal_prediction);
+    assert(t.motion_compensated_release && t.adaptive_darkening_limit);
     nr::pe::parse_temporal_key(t,"releasems","901"); assert(t.release_ms==500);
     nr::pe::parse_temporal_key(t,"releasems","-1"); assert(t.release_ms==0);
-    assert(!t.native_history_filter && !t.native_motion_sampling && !t.force_depth_capture && !t.native_depth_selection);
+    assert(t.native_history_filter && t.native_motion_sampling && !t.force_depth_capture && t.native_depth_selection);
 #if NR_ARCH_RDNA3
     for (bool enabled : {false, true}) for (bool capture : {false, true}) {
         FILE* f=std::fopen("temporal-roundtrip.ini","w");assert(f);
@@ -38,6 +41,12 @@ int main() {
         t.adaptive_nr_transition=bool(mask&2);
         t.disocclusion_protection=bool(mask&4);
         t.temporal_prediction=bool(mask&8);
+        t.background_lighting_cache=bool(mask&16);
+        t.motion_compensated_release=bool(mask&32);
+        t.dark_region_confidence=bool(mask&64);
+        t.bidirectional_motion_validation=bool(mask&128);
+        t.temporal_derivative_limiter=bool(mask&256);
+        t.adaptive_darkening_limit=bool(mask&512);
 
         t.native_history_filter=bool(mask&64);
         t.native_motion_sampling=bool(mask&128);
@@ -51,6 +60,12 @@ int main() {
         assert(parsed.temporal.adaptive_nr_transition==t.adaptive_nr_transition);
         assert(parsed.temporal.disocclusion_protection==t.disocclusion_protection);
         assert(parsed.temporal.temporal_prediction==t.temporal_prediction);
+        assert(parsed.temporal.background_lighting_cache==t.background_lighting_cache);
+        assert(parsed.temporal.motion_compensated_release==t.motion_compensated_release);
+        assert(parsed.temporal.dark_region_confidence==t.dark_region_confidence);
+        assert(parsed.temporal.bidirectional_motion_validation==t.bidirectional_motion_validation);
+        assert(parsed.temporal.temporal_derivative_limiter==t.temporal_derivative_limiter);
+        assert(parsed.temporal.adaptive_darkening_limit==t.adaptive_darkening_limit);
         assert(parsed.temporal.blend_histories==t.blend_histories);
         assert(parsed.temporal.motion_refinement==t.motion_refinement);
         assert(parsed.temporal.shadow_residual==t.shadow_residual);

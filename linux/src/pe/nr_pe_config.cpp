@@ -87,6 +87,13 @@ void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::st
         else if(key=="adaptivenrtransition") t.adaptive_nr_transition=*b;
         else if(key=="disocclusionprotection") t.disocclusion_protection=*b;
         else if(key=="temporalprediction") t.temporal_prediction=*b;
+        else if(key=="backgroundlightingcache") t.background_lighting_cache=*b;
+        else if(key=="motioncompensatedrelease") t.motion_compensated_release=*b;
+        else if(key=="darkregionconfidence") t.dark_region_confidence=*b;
+        else if(key=="bidirectionalmotionvalidation") t.bidirectional_motion_validation=*b;
+        else if(key=="temporalderivativelimiter") t.temporal_derivative_limiter=*b;
+        else if(key=="adaptivedarkeninglimit") t.adaptive_darkening_limit=*b;
+
         else if(key=="darkexposureguard") t.dark_exposure_guard=*b;
         else if(key=="nativehistoryfilter") t.native_history_filter=*b;
         else if(key=="nativemotionsampling") t.native_motion_sampling=*b;
@@ -2068,6 +2075,13 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "AdaptiveNRTransition = %d\n"
         "DisocclusionProtection = %d\n"
         "TemporalPrediction = %d\n"
+        "BackgroundLightingCache = %d\n"
+        "MotionCompensatedRelease = %d\n"
+        "DarkRegionConfidence = %d\n"
+        "BidirectionalMotionValidation = %d\n"
+        "TemporalDerivativeLimiter = %d\n"
+        "AdaptiveDarkeningLimit = %d\n"
+
 
         "; Use the five-tap Catmull-Rom filter on full frames with NetworkHistory.\n"
         "NativeHistoryFilter = %d\n"
@@ -2089,6 +2103,7 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         int(t.noise_aware_history),
         int(t.dark_exposure_guard),t.fg_mode,t.release_ms,double(t.fg_strength),
         int(t.detail_continuity),int(t.adaptive_nr_transition),int(t.disocclusion_protection),int(t.temporal_prediction),
+        int(t.background_lighting_cache),int(t.motion_compensated_release),int(t.dark_region_confidence),int(t.bidirectional_motion_validation),int(t.temporal_derivative_limiter),int(t.adaptive_darkening_limit),
         int(t.native_history_filter),int(t.native_motion_sampling),int(t.force_depth_capture),int(t.native_depth_selection),
         t.history_frames,int(t.optical_flow_lite),t.optical_flow_resolution);
 }

@@ -52,7 +52,7 @@ struct SeamlessHistory {
     static_assert(sizeof(NetworkPush)==48);
     uint32_t allocations{};
     bool track_phases=false;
-    uint32_t options{}, interval{}, current{};
+    uint32_t stability{}, options{}, interval{}, current{};
     bool have{};
     uint32_t history_samples{};
     uint32_t banks=2, valid_frames=0, flow_divisor=2;
@@ -259,9 +259,14 @@ struct SeamlessHistory {
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
         if(pair) {
             PairPush pp{};std::memcpy(&pp,&p,60);pp.samples=p.samples;pp.options=p.options;pp.padding=p.padding;
+            pp.reserved[1]=stability; // offset 64 in both layouts
             pp.older_valid=banks==3&&p.valid&&valid_frames>=2;pp.flow_enabled=flow_enabled;pp.flow_divisor=flow_divisor;
             vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pp),&pp);
-        } else vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Push),&p);
+        } else {
+            Push single=p;
+            single.padding=stability; // transport is exclusive to the pair layout
+            vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(single),&single);
+        }
         const uint32_t tile=p.mode==6?32:p.mode==5?16:8;
         vkCmdDispatch(cmd,(p.width+tile-1)/tile,(p.height+tile-1)/tile,1);barrier(cmd);
     }

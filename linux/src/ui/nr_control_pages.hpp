@@ -1247,75 +1247,50 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
         if(ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","Interval",std::to_string(interval));
         static int release_ms = 0;
         static bool editing_release = false;
-        if (!editing_release) release_ms = std::clamp(std::atoi(ini.get("Temporal","ReleaseMs","0").c_str()),0,500);
+        if (!editing_release) release_ms = std::clamp(std::atoi(ini.get("Temporal","ReleaseMs","100").c_str()),0,500);
         ImGui::SliderInt(tr("Release"), &release_ms, 0, 500, "%d ms", ImGuiSliderFlags_AlwaysClamp);
         editing_release = ImGui::IsItemActive();
         if (ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","ReleaseMs",std::to_string(release_ms));
         help("Time to reach 90% of a new NR color on a stable surface. 0 keeps adaptive smoothing. Longer times can delay lighting changes.");
-        int histories=std::clamp(std::atoi(ini.get("Temporal","HistoryFrames","2").c_str()),1,2)-1;
-        if(ImGui::Combo(tr("Previous histories"),&histories,"1 (original)\0" "2 (t-1 and t-2)\0"))
-            ini.set("Temporal","HistoryFrames",std::to_string(histories+1));
-        ini_flag(ini,"Optical Flow Lite","Temporal","OpticalFlowLite","0",
-                 "Refines fine-detail motion using current and previous NR inputs. Lighting follows engine vectors.");
-        std::string flow_text=ini.get("Temporal","OpticalFlowLite","0");
-        for(char& ch:flow_text) ch=char(std::tolower(static_cast<unsigned char>(ch)));
-        const bool flow=flow_text=="1"||flow_text=="true"||flow_text=="on"||flow_text=="yes";
-        ImGui::BeginDisabled(!flow);
-        const int resolution=std::atoi(ini.get("Temporal","OpticalFlowResolution","50").c_str());
-        int flow_size=resolution<=25?0:resolution<=50?1:2;
-        if(ImGui::Combo(tr("Optical flow resolution"),&flow_size,"25% of NR input\0" "50% of NR input\0" "100% of NR input\0"))
-            ini.set("Temporal","OpticalFlowResolution",std::to_string(flow_size==0?25:flow_size==1?50:100));
-        ImGui::EndDisabled();
-        for(const char* key:{"DepthTolerance","ColorTolerance"}) {
-            static std::map<std::string,float> pending;
-            if(!pending.count(key)) pending[key]=nr::parse_float(ini.get("Temporal",key,key[0]=='D'?"0.05":"0.08"),0.05f);
-            ImGui::SliderFloat(tr(key),&pending[key],0.001f,0.3f,"%.3f");
-            if(ImGui::IsItemDeactivatedAfterEdit()) {ini.set("Temporal",key,std::to_string(pending[key]));pending.erase(key);}
+        ini_flag(ini,"Network history across skips","Temporal","NetworkHistory","1",
+                 "Carry the last full NR result through motion on skipped frames. Honors Pre and Post history.");
+        int fg_mode=std::clamp(std::atoi(ini.get("Temporal","FGMode","2").c_str()),0,2);
+        if(ImGui::CollapsingHeader(tr("Frame generation##temporal"))) {
+            if(ImGui::Combo(tr("FG stability"),&fg_mode,"Off\0Manual\0Auto (OptiScaler XeSS MFG)\0"))
+                ini.set("Temporal","FGMode",std::to_string(fg_mode));
+            ImGui::BeginDisabled(!fg_mode);
+            static float strength=0.65f;
+            static bool editing_strength=false;
+            if(!editing_strength) strength=nr::parse_float(ini.get("Temporal","FGStabilityStrength","1.0"),1.0f);
+            ImGui::SliderFloat(tr("FG stability strength"),&strength,0.f,1.f,"%.2f");
+            editing_strength=ImGui::IsItemActive();
+            if(ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","FGStabilityStrength",std::to_string(strength));
+            ImGui::EndDisabled();
         }
-        ini_flag(ini,"Fill rejected enhancement","Temporal","HoleFill","1","Reconstructs conservative tone from compatible nearby surfaces when detailed history is rejected.");
-        ini_flag(ini,"Blend two histories","Temporal","BlendHistories","0",
-                 "Mix compatible detail and lighting using both previous histories. Requires two histories.");
-        ini_flag(ini,"Motion vector refinement","Temporal","MotionRefinement","0",
-                 "Validate adjacent motion at surface boundaries. Works with or without Optical Flow Lite.");
-        ini_flag(ini,"Multi-scale reconstruction (experimental)","Temporal","MultiScale","0",
-                 "Filter low, middle and high frequency bands at quarter, half and full resolution. Uses extra GPU memory.");
-        ini_flag(ini,"Network history across skips (experimental)","Temporal","NetworkHistory","1",
-                 "Carry the last full NR result through motion on skipped frames. Honors Pre and Post history. Uses extra GPU memory.");
-        ini_flag(ini,"Reuse buffers for network history","Temporal","NetworkHistoryFast","1",
-                 "Requires Network history across skips and two previous histories. Reuses three full-size images. Saves one copy with FP16 history and two with FP32.");
-        ini_flag(ini,"Fuse network history (experimental)","Temporal","FusedHistory","1",
-                 "Requires both network history switches and two previous histories. FP32 history keeps a separate pass on full frames.");
-        ini_flag(ini,"Shadow residual","Temporal","ShadowResidual","0",
-                 "Transfer a bounded additive lighting correction near black.");
-        ini_flag(ini,"Noise-aware history","Temporal","NoiseAwareHistory","0",
-                 "Tolerate small RGB noise near black. Test with Shadow residual.");
-        ini_flag(ini,"Dark exposure guard","Temporal","DarkExposureGuard","0",
-                 "Limit exposure swings from small changes in dark input pixels.");
-        int fg_mode=std::clamp(std::atoi(ini.get("Temporal","FGMode","0").c_str()),0,2);
-        if(ImGui::Combo(tr("FG stability"),&fg_mode,"Off\0Manual\0Auto (OptiScaler XeSS MFG)\0"))
-            ini.set("Temporal","FGMode",std::to_string(fg_mode));
-        ImGui::BeginDisabled(!fg_mode);
-        static float strength=0.65f;
-        static bool editing_strength=false;
-        if(!editing_strength) strength=nr::parse_float(ini.get("Temporal","FGStabilityStrength","0.65"),0.65f);
-        ImGui::SliderFloat(tr("FG stability strength"),&strength,0.f,1.f,"%.2f");
-        editing_strength=ImGui::IsItemActive();
-        if(ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","FGStabilityStrength",std::to_string(strength));
-        ini_flag(ini,"Detail continuity","Temporal","DetailContinuity","0","Preserve fine texture on consistent reprojected surfaces.");
-        ini_flag(ini,"Adaptive NR transition","Temporal","AdaptiveNRTransition","0","Ease the return to full NR where history and input agree.");
-        ini_flag(ini,"Disocclusion protection","Temporal","DisocclusionProtection","0","Reject stale detail at moving silhouettes and fill lighting from compatible surfaces.");
-        ini_flag(ini,"Temporal prediction","Temporal","TemporalPrediction","0","Extrapolate bounded lighting changes from consecutive full passes.");
-        ImGui::EndDisabled();
-        ini_flag(ini,"Native history filter","Temporal","NativeHistoryFilter","0",
-                 "Use the five-tap Catmull-Rom filter on full frames with NetworkHistory.");
-        ini_flag(ini,"Native motion sampling","Temporal","NativeMotionSampling","0",
-                 "Use nearest motion vectors when resizing the game motion buffer for Temporal.");
-        ini_flag(ini,"Force depth capture","Temporal","ForceDepthCapture","0",
-                 "Request game depth at D3D12 Present for Temporal. Adds depth copies and synchronization when needed.");
-        ini_flag(ini,"Native depth selection","Temporal","NativeDepthSelection","0",
-                 "Use motion from the nearest depth in a five-point neighborhood for shared network history. Requires game depth and NetworkHistory.");
-        ini_flag(ini,"Show reconstruction confidence","Temporal","Confidence","0","Green is trusted detail. Red is rejected history or spatial reconstruction.");
-        ini_flag(ini,"Log reconstruction GPU time","Temporal","GpuTiming","1","Nonblocking GPU timestamps and full/reconstructed/unexpected inference counts in the NR log.");
+        // Keep older INI files intact until the user explicitly selects the tested setup.
+        if(ImGui::Button(tr("Apply XeFG motion settings"))) {
+            for(const char* key : {"HoleFill","NetworkHistory","NetworkHistoryFast","FusedHistory",
+                                   "ShadowResidual","NoiseAwareHistory","DarkExposureGuard",
+                                   "NativeHistoryFilter","NativeMotionSampling","NativeDepthSelection",
+                                   "DetailContinuity","AdaptiveNRTransition","DisocclusionProtection",
+                                   "TemporalPrediction","MotionCompensatedRelease","AdaptiveDarkeningLimit"})
+                ini.set("Temporal",key,"1");
+            for(const char* key : {"OpticalFlowLite","BlendHistories","MultiScale","MotionRefinement",
+                                   "BackgroundLightingCache","DarkRegionConfidence",
+                                   "BidirectionalMotionValidation","TemporalDerivativeLimiter"})
+                ini.set("Temporal",key,"0");
+            ini.set("Temporal","HistoryFrames","2");
+            ini.set("Temporal","FGMode","2");
+            ini.set("Temporal","FGStabilityStrength","1.0");
+            ini.set("Temporal","ReleaseMs","100");
+        }
+        help("Auto XeFG, strength 1, 100 ms release, two histories and six motion and lighting corrections. Keeps the NR interval. Replaces custom Temporal filter settings.");
+        if(ImGui::CollapsingHeader(tr("Capture and diagnostics##temporal"))) {
+            ini_flag(ini,"Force depth capture","Temporal","ForceDepthCapture","0",
+                     "Request game depth at D3D12 Present for Temporal. Adds depth copies and synchronization when needed.");
+            ini_flag(ini,"Show reconstruction confidence","Temporal","Confidence","0","Green is trusted detail. Red is rejected history or spatial reconstruction.");
+            ini_flag(ini,"Log reconstruction GPU time","Temporal","GpuTiming","1","Nonblocking GPU timestamps and full/reconstructed/unexpected inference counts in the NR log.");
+        }
     }
 #endif
     if (const char* e = std::getenv("NR_CONTROL_GLOBAL_OPEN")) ImGui::SetNextItemOpen(e[0] != '0');   // tests

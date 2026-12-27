@@ -1,8 +1,10 @@
-# Ditto Relight / DittoSR 0.5.4
+# Ditto Relight for RDNA3
 
-Vendor HLSL/HLSLI files are unmodified from tag `v0.5.4`, resolved to
-[`b241aa43c45e11e3942a18dc1004dc9e5ba3ee3f`](https://github.com/Vancete/DittoSR/tree/b241aa43c45e11e3942a18dc1004dc9e5ba3ee3f).
-`prepare.comp` and `residual.comp` are this integration's shaders.
+This Vulkan integration adapts the motion, upscale and lighting shaders from
+[DittoSR 0.7.1](https://github.com/Vancete/DittoSR/tree/fa2b9ed4480ee0d3d3d55633960d28aa313baa74)
+to the 0.5.4 constants and resource layout. Other passes retain their 0.5.4 base.
+The port omits optional moment textures, checkerboard GI and local exposure.
+`prepare.comp` and `residual.comp` belong to this integration.
 
 The API-neutral settings and constant builders in `linux/src/core/dittosr/`
 retain the upstream layouts; the RDNA3 sharpness default is 1.0.

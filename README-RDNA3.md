@@ -26,7 +26,7 @@ sharpness to 1, and adaptive light/detail to 1.25. Ditto rebuilds its stage when
 the working extent changes so old histories cannot be sampled with a new map.
 The unsuccessful Small-to-Silver weight-transplant experiment is excluded.
 
-Local follow-up: [Ditto Relight 0.5.4 and guided low-resolution reconstruction](docs/DITTO-RELIGHT.md).
+Local follow-up: [Ditto Relight 0.7.1 port and guided low-resolution reconstruction](docs/DITTO-RELIGHT.md).
 
 ## Credits and permissions
 
@@ -86,7 +86,14 @@ been removed. Turbo's causal temporal reconstruction replaces the old RDNA3
 [Reuse] mode; see [configuration and Motion validation](docs/RDNA3-SEAMLESS.md).
 The precise Z1/generic profiles remain available for full-NR comparison.
 
-**NR Control > Network > Seamless temporal NR:**
+**NR Control > Network > Temporal Reconstruction**
+
+New installations use the [XeFG motion preset](docs/FG-STABILITY.md) with Auto detection,
+strength 1.0, Release 100 ms and N2. Existing INI values take precedence.
+Use Apply XeFG motion settings to adopt the preset without changing the interval.
+
+The following options are available in the INI.
+
 - **Previous histories:** 2 by default; set to 1 for the original path.
 - **Optical Flow Lite:** off by default; enable for fine-detail motion correction.
 - **Optical flow resolution:** 25%, 50% (default), or 100% of NR input width/height.

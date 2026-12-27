@@ -22,15 +22,17 @@ def main():
     parser.add_argument('--height', type=int, default=288)
     parser.add_argument('--intervals', type=int, nargs='+', default=[2, 3, 4])
     parser.add_argument('--masks', type=int, nargs='+', default=[0, 15],
-                        help='1 continuity, 2 transition, 4 disocclusion, 8 prediction. Add for combinations.')
+                        help='1 continuity, 2 transition, 4 disocclusion, 8 prediction, '
+                             '16 background, 32 release, 64 dark confidence, 128 motion check, '
+                             '256 derivative, 512 darkening. Add for combinations.')
     parser.add_argument('--rounds', type=int, default=1)
     args = parser.parse_args()
     w, h = args.width, args.height
     out = args.out
     scene = out / 'motion'
     generate(scene, w, h)
-    if not set(args.intervals) <= {2,3,4} or not all(0<=m<16 for m in args.masks):
-        parser.error('Expected N2 to N4 and masks 0 to 15')
+    if not set(args.intervals) <= {2,3,4} or not all(0<=m<1024 for m in args.masks):
+        parser.error('Expected N2 to N4 and masks 0 to 1023')
     frames = range(24)
     py, px = np.indices((h, w))
     exposed = np.stack([np.fromfile(scene/f'exposed-{i:02}.u8', np.uint8).reshape(h,w)>0 for i in frames])

@@ -21,7 +21,7 @@ static void set_lighting(nr::renodx::Settings& s,bool enabled=false) {
 #endif
 }
 static bool ditto_ran = false;
-static void log_sink(const char* s) { puts(s); ditto_ran |= std::strstr(s, "[nr] Ditto Relight 0.5.4: neural") != nullptr; }
+static void log_sink(const char* s) { puts(s); ditto_ran |= std::strstr(s, "[nr] Ditto Relight RDNA3 (0.7.1 port): neural") != nullptr; }
 struct Test {
     nr::HostDevice host;
     bool owns_device=true;

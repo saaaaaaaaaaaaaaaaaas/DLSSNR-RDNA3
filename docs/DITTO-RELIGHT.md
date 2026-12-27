@@ -1,4 +1,74 @@
-# Ditto Relight 0.5.4 on RDNA3
+# Ditto Relight on RDNA3
+
+## Contour update after Fog Fast
+
+The previous distant-edge mask tapered the extra gain over the filter footprint.
+Even two identical colors with the same neural correction could produce a stripe.
+The corrected filter retains extra gain and bounds the edit on weak distant
+silhouettes using two samples three low-resolution texels away along the dominant
+depth change. Strong visible edges and the near path retain normal processing.
+Thin low-contrast details can still be attenuated. The fog test also checks a
+uniform strip across depth boundaries with lighting disabled.
+
+A moving 512×288 chart used the analytic network and 90% resolution.
+The OptiScaler dlssg-to-xefg DLL and libxess_fg.dll ran through D3D12 under Wine,
+with three requested intermediate frames per real frame. After three warmup
+frames, the uniform strip had no luma deviation above half an 8-bit code value.
+On the one-pixel stripe, mean width above that threshold fell from 3.68 to
+0.58 pixels per boundary in generated frames. A separate static material step
+became steeper (red gain discontinuity 0.103 to 0.150).
+
+The menu shows Ditto settings only while Ditto is selected. Camera calibration,
+fine detail strength and SR sharpness remain available in the layer INI.
+
+## Local Vulkan update based on DittoSR 0.7.1
+
+The [0.7.1 source](https://github.com/Vancete/DittoSR/tree/fa2b9ed4480ee0d3d3d55633960d28aa313baa74)
+provides motion, reconstruction and lighting changes. The port preserves the existing
+constant layout, INI settings and signed log-ratio representation. It omits local
+exposure, optional moment textures and checkerboard GI. Two RG8 motion images
+are now allocated only for the previous shader, saving 4 bytes per low-resolution
+pixel per NR pass with the new shaders, before alignment.
+
+With Lighting off, the residual filter already has the source luma and depth.
+At distant depth discontinuities with weak visible contrast it relaxes depth rejection,
+prefers the smoother estimate of the edit and reduces extra detail gain.
+The full-resolution source stays intact. Lighting also uses color to guide AO/GI
+upsampling and fades indirect light over the AO fade range.
+There is no engine fog mask. The device-depth heuristic depends on projection
+and can soften genuine low-contrast distant detail even in clear weather.
+
+Set `NR_TEST_DITTO_FOG=1` for the ditto_relight_motion test to run a 1130×470
+synthetic scene with two materials at 160 and 650 units. Their blue values straddle
+the test network's material threshold. The test measures absolute differences
+in red output/input gain across each boundary and 30 pixels away.
+On Z1 Extreme, Lighting off, the boundary value fell from 0.2810 to 0.1025
+with interior difference unchanged at 0.3745. With Lighting on the boundary
+value fell from 0.0508 to 0.0029 and interior difference was zero in both runs.
+These are separate cases because lighting changes the network input.
+The moving foreground test at 0.33 scale and reversed depth measured edge RMSE
+0.007834 in both versions. Game capture, HDR and frame generation still need
+visual verification.
+
+### Fog Fast shader update
+
+The final residual dispatch caches decoded edits, guide luma, depth and depth fade
+in an 11×11 LDS tile per 8×8 workgroup. Each wave skips fog math only when
+all active pixels have zero far-field weight. Oversized inputs retain direct
+sampling. All 16 taps and FP32 calculations remain in the filter.
+
+Vulkan timestamps on Z1 Extreme at 1130×470, scale 0.9, Lighting off,
+24 measured frames after 8 warmup frames per run, alternating baseline and Fast.
+The final residual dispatch took 1.124 to 0.978 ms on distant geometry and
+1.124 to 0.837 ms on near geometry. These timings exclude other passes.
+The fog fixture reported identical edge metrics. Among 30 saved motion and
+peripheral compression outputs, 5 of 6,972,120 RGBA values differed,
+with maximum absolute difference 0.000733 rounded up.
+
+For an existing 0.7.1 Fog installation only replace
+`dlssnr-amd/shaders/renodx/renodx_ditto_residual.spv`.
+
+## Historical 0.5.4 integration
 
 Starting source: `b0ec7532d579908727039ad46a323142714f6f1c`.
 Reference: [DittoSR v0.5.4](https://github.com/Vancete/DittoSR/releases/tag/v0.5.4),

@@ -35,7 +35,7 @@ void main(uint2 id : SV_DispatchThreadID) {
     float4 nd = ndAt(GDepth, p);
     float3 o = c.rgb;
     if (nd.w > 0.0) {
-        float4 r = flagOn(8u) ? upHalf(Res, p, nd) : Res.Load(int3(p, 0));  // (flags 8: t2 the half size's - upsampled here)
+        float4 r = flagOn(8u) ? upHalfGuided(Res, Color, p, nd) : Res.Load(int3(p, 0));  // (flags 8: t2 the half size's - upsampled here)
         float3 col = max(c.rgb, 0.0);
         float mx = max(col.r, max(col.g, col.b));
         float3 albedo = lerp((float3)0.5, 0.6 * col / max(mx, 1e-4), saturate(mx * 8.0));
@@ -60,7 +60,7 @@ void main(uint2 id : SV_DispatchThreadID) {
             occ3 = lerp(occ3, 1.0, smoothstep(0.55, 0.9, lp));
         }
         if (fadeZ > 0.0) occ3 = lerp(occ3, 1.0, saturate((nd.w - fadeZ) / fadeZ));  // (the AO faded from fadeZ to twice it)
-        o = col * occ3 + b;
+        o = col * occ3 + b * (fadeZ > 0.0 ? 1.0 - smoothstep(fadeZ, 2.0 * fadeZ, nd.w) : 1.0);
         if (sCurve > 0.0) {
             float l = dot(o, float3(0.2126, 0.7152, 0.0722));
             if (l > pivot) {

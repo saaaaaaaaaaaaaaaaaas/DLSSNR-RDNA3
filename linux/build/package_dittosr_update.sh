@@ -12,8 +12,8 @@ python3 - "$asi/dlssnr-amd.asi" "$version" "$commit" <<'PY'
 from pathlib import Path
 import sys
 data = Path(sys.argv[1]).read_bytes()
-if b'[nr] Ditto Relight 0.5.4: neural' not in data:
-    sys.exit('This is not the RDNA3 Ditto Relight 0.5.4 ASI. Rebuild with NR_GPU=rdna3.')
+if b'[nr] Ditto Relight RDNA3 (0.7.1 port): neural' not in data:
+    sys.exit('This is not the Ditto Relight RDNA3 (0.7.1 port) ASI. Rebuild with NR_GPU=rdna3.')
 if not any(stamp.encode() + b'\0' in data for stamp in sys.argv[2:]):
     sys.exit('The ASI does not identify this source revision. Rebuild it before packaging.')
 PY

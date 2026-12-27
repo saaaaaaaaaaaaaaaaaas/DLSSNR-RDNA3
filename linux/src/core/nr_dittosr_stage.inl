@@ -100,9 +100,13 @@ void ensure_ditto(VkCommandBuffer cmd, uint32_t passes) {
     for (auto& pass : dittos) if (!pass.history[0].handle) {
         for (unsigned i = 0; i < 2; ++i) {
             pass.mda[i] = make_image(NW, NH, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
-            pass.env[i] = make_image(NW, NH, VK_FORMAT_R8G8_UNORM, rw);
+            // Only older motion shaders consume the two RG8 envelope images.
+            if (programs[kDittoMotion].bindings.count(21)) {
+                pass.env[i] = make_image(NW, NH, VK_FORMAT_R8G8_UNORM, rw);
+                clear.push_back(pass.env[i].handle);
+            }
             pass.stability[i] = make_image(W, H, VK_FORMAT_R8G8_UNORM, rw);
-            clear.push_back(pass.env[i].handle); clear.push_back(pass.stability[i].handle);
+            clear.push_back(pass.stability[i].handle);
             pass.aux[i] = make_image(NW, NH, VK_FORMAT_R8G8B8A8_UNORM, rw);
             pass.history[i] = make_image(W, H, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
             clear.push_back(pass.mda[i].handle); clear.push_back(pass.aux[i].handle); clear.push_back(pass.history[i].handle);
@@ -248,7 +252,7 @@ void run_ditto(VkCommandBuffer cmd, uint32_t pass_number, const StageFrame& fr, 
              (cfg.width + 7) / 8, (cfg.height + 7) / 8);
     pass.cur = next; pass.valid = true;
     if (!ditto_logged) {
-        nr::logf("[nr] Ditto Relight 0.5.4: neural %ux%u -> up_neural %ux%u; guided residual -> up_neural, resolve with up_proxy (game motion/jitter, per-pass history)",
+        nr::logf("[nr] Ditto Relight RDNA3 (0.7.1 port): neural %ux%u -> up_neural %ux%u; guided residual -> up_neural, resolve with up_proxy (game motion/jitter, per-pass history)",
                  cfg.nr_width, cfg.nr_height, cfg.width, cfg.height);
         ditto_logged = true;
     }

@@ -8,7 +8,11 @@ Pre/Post history or change any INT4 layers.
 
 ## Setup
 
-In NR Control, open Temporal Reconstruction. FG stability is off by default.
+New installations use Auto, strength 1.0, Release 100 ms and two histories at N2.
+Apply XeFG motion settings in Temporal Reconstruction restores the motion preset
+while keeping the selected interval and depth capture. Explicit INI values take
+precedence. Missing keys inherit the new defaults. Auto gates the six FG effects.
+The shadow guards, native filters and Release also apply without FG.
 Use Manual (FGMode=1) to test with or without FG. Auto (FGMode=2) needs fresh
 XeSS MFG provider reports through the OptiScaler NGX hook. It scales strength
 by the requested number of generated frames divided by three, capped at one.
@@ -41,6 +45,34 @@ TemporalPrediction = 0
 Set FGMode=0 for the control. The strength is quantized to 63 increments.
 Changing effective options invalidates the reconstruction history. Allow it
 to warm up before comparing. No adaptive interval or extra inference is used.
+
+## Additional controls
+
+Expand **Frame generation** for mode and strength. **Apply XeFG motion settings**
+selects automatic detection, strength 1, 100 ms release, two histories and
+mask 559 (the original four plus motion-compensated release and adaptive
+darkening limit). Individual switches remain in the INI.
+
+The moving 512×288 test used 24 real frames with Silver Ultra, Ditto 90%,
+four-pass extrapolation, stage intensity 2.41 and the local OptiScaler
+dlssg-to-xefg provider under Wine. Three generated frames per real frame
+were compared to generated frames from full NR after two warmup frames.
+Mean absolute luma error in 8-bit units was 4.9281 / 4.8964 / 4.8960 at N2
+and 5.9531 / 5.8663 / 5.8656 at N3 for masks 0 / 1023 / 559 respectively.
+The small differences between the last two do not establish a general
+advantage for either setting. This test excludes game SR and presentation.
+
+| INI key | Test mask | Effect |
+|---|---:|---|
+| BackgroundLightingCache | 16 | Recover tone from t-2 using neighbouring background motion when t-1 is unavailable. Requires two histories, depth validation and HoleFill. |
+| MotionCompensatedRelease | 32 | With Release above zero, respond faster to chroma changes and slower to dark lighting changes on coherent surfaces. |
+| DarkRegionConfidence | 64 | Relax chroma rejection for low absolute noise with consistent motion. |
+| BidirectionalMotionValidation | 128 | Estimate inverse motion from backward vectors, check for collisions and reduce detail confidence. Two histories enable the previous vector check. |
+| TemporalDerivativeLimiter | 256 | Bound frame-to-frame changes in log lighting gain when input and motion agree. |
+| AdaptiveDarkeningLimit | 512 | Attenuate uncertain darkening on reconstructed frames before final composition. |
+
+Use mask 15 for the original four switches or 1023 for all ten. All the
+measurements below predate the additional controls.
 
 ## Test method
 
@@ -125,3 +157,34 @@ overlapped the Vulkan regression suite. Clocks were not locked.
 | 0 | 5.140 | 103.442 |
 | 7 | 5.214 | 103.781 |
 | 15 | 5.293 | 102.956 |
+
+## XeMFG x4 contour follow-up
+
+Use Apply XeFG motion settings on the Contour ASI. MotionCompensatedRelease
+requires ReleaseMs above zero. Smooth uses elapsed time multipliers of 2.0 on
+refresh and 1.65 on reuse in the coherent motion branch. Quick uses 2.5 and
+1.0. Release is now a nominal response time in this mode. No extra inference,
+dispatch, resource or change to the model history is needed.
+
+The earlier test harness used zero-based multi-frame indices and sometimes
+duplicated a phase. Supersede the earlier XeFG numbers with the matched reruns
+below. Set MultiFrameCount to 3, MultiFrameIndex to 1, 2, 3 and explicit
+FrameInterpolation.InterpolationTime to 0.25, 0.5, 0.75. Check the evaluation
+status and the difference between successive phases for each moving clip.
+
+Three procedural 24-frame sequences (forward run, swinging arms, motion with
+a cut), 512×288, Silver Ultra, Ditto 90%, Extrapolation 4, intensity 2.41,
+fixed 60 Hz input clock, 100 ms release, mask 559. Discard two warmup frames.
+Compare source luma to Full NR and generated luma to the same phase of Full NR
+processed by the OptiScaler dlssg-to-xefg DLL under Wine. Luma MAE in 8-bit
+units averaged equally over scenes. XeFG columns average all three phases.
+
+| N | Contour source / XeFG | Smooth source / XeFG | Quick source / XeFG |
+|---|---|---|---|
+| 2 | 5.485 / 5.553 | 4.995 / 5.080 | 4.933 / 5.017 |
+| 3 | 5.753 / 5.821 | 5.449 / 5.547 | 5.418 / 5.526 |
+| 4 | 6.055 / 6.141 | 5.802 / 5.872 | 5.776 / 5.837 |
+
+Smooth reduces frame-to-frame variation of the source error relative to Quick
+at all three intervals. Relative to Contour the variation rises slightly at N3
+and N4. Game presentation, HDR, live SR and actual latency remain untested.

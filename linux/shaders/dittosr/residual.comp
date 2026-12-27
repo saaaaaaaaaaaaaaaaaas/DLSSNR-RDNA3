@@ -1,4 +1,5 @@
 #version 450
+#extension GL_KHR_shader_subgroup_vote : require
 #extension GL_EXT_samplerless_texture_functions : require
 // Integration shader: Ditto accumulates a bounded signed neural edit. The final
 // joint bilateral transport follows RenoDX's log-ratio transport without changing its shaders.
@@ -20,38 +21,50 @@ vec3 decode(vec3 x) { return mix(x/12.92,pow(max((x+.055)/1.055,0.0),vec3(2.4)),
 vec3 encode(vec3 x) { return mix(12.92*x,1.055*pow(max(x,0.0),vec3(1.0/2.4))-.055,greaterThan(x,vec3(.0031308))); }
 vec3 edit_at(ivec2 p) { return log2(max(decode(texelFetch(neural,p,0).rgb),floor_value))-log2(max(decode(texelFetch(proxy,p,0).rgb),floor_value)); }
 vec3 unpack_edit(vec3 x) { vec3 v=clamp(2.0*x-1.0,-.98,.98); return v/max(1.0-abs(v),.02); }
-void main() {
-    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
-    if(any(greaterThanEqual(p,ivec2(c.size)))) return;
-    if(c.mode==0u) {
-        vec3 e=edit_at(p);
-        imageStore(result,p,vec4(.5+.5*e/(1.0+abs(e)),1));
-        return;
-    }
-    ivec2 last=ivec2(c.low_size)-1;
+// Each 8x8 group covers at most 11x11 low-resolution taps including the halo.
+shared vec4 edits[121];
+shared vec2 depths[121];
+ivec2 lowBase(ivec2 pixel) {
+    return ivec2(floor((vec2(pixel)+.5)*vec2(c.low_size)/vec2(c.size)-.5));
+}
+float readDepth(ivec2 q) {
+    float z=texelFetch(low_depth,q,0).r;
+    return (c.linear_reference&2u)==0u ? 1.-z : z;
+}
+void reconstruct(ivec2 p, ivec2 last, ivec2 origin, float depth, bool tiled, bool distant) {
     vec2 at=(vec2(p)+.5)*vec2(c.low_size)/vec2(c.size)-.5;
     ivec2 base=ivec2(floor(at));
     vec3 ref=texelFetch(reference,p,0).rgb;
     vec3 original=(c.linear_reference&1u)!=0u?ref:decode(ref);
     float guide=log2(max(dot(max(original,0.0),vec3(.2126,.7152,.0722)),1e-8));
-    float depth=texelFetch(full_depth,p,0).r;
-    if((c.linear_reference&2u)==0u) depth=1.0-depth;
+    // Approximate distant haze from device depth and visible contrast.
+    // Preserve near geometry and high-contrast distant edges.
+    float farField=1.-smoothstep(.00045,.002,depth);
+    float contrast=0., zMin=depth, zMax=depth;
+    float invDepth=1./max(.00001,.04*abs(depth));
     vec3 sum=vec3(0),wide_sum=vec3(0),lo=vec3(1e30),hi=vec3(-1e30);
     float ws=0.0,wide_ws=0.0,total=0.0;
     vec3 best=vec3(0);float best_score=1e30;
+    ivec2 offset=base-origin;
+    int center=offset.y*11+offset.x;
     for(int y=-1;y<=2;y++) for(int x=-1;x<=2;x++) {
         ivec2 q=clamp(base+ivec2(x,y),ivec2(0),last);
         vec2 dist=vec2(base+ivec2(x,y))-at;
-        float spatial=exp(-2.0*dot(dist,dist));
-        vec4 n=texelFetch(neural,q,0);
-        float dg=guide-n.a;
-        float qdepth=texelFetch(low_depth,q,0).r;
-        if((c.linear_reference&2u)==0u) qdepth=1.0-qdepth;
-        float dz=abs(qdepth-depth)/max(.00001,.04*max(abs(depth),.00001));
-        float surface=exp(-2.0*dg*dg)*exp(-2.0*dz*dz);
+        float wideSpatial=exp(-.5*dot(dist,dist));
+        float spatial=wideSpatial*wideSpatial;
+        spatial*=spatial;
+        int i=center+y*11+x;
+        float dg=guide-(tiled?edits[i].a:texelFetch(neural,q,0).a);
+        float qdepth=tiled?depths[i].x:readDepth(q);
+        float dz=abs(qdepth-depth)*invDepth;
+        float visible=abs(dg);
+        contrast=max(contrast,visible);
+        zMin=min(zMin,qdepth); zMax=max(zMax,qdepth);
+        float soft=distant?farField*(1.-smoothstep(.08,.42,visible))*(tiled?depths[i].y:1.-smoothstep(.002,.004,qdepth)):0.;
+        float surface=exp(-2.0*dg*dg)*mix(exp(-2.0*dz*dz),1.,soft);
         float w=spatial*surface;
-        float wide=exp(-0.5*dot(dist,dist))*surface;
-        vec3 e=unpack_edit(texelFetch(encoded_edit,q,0).rgb);
+        float wide=wideSpatial*surface;
+        vec3 e=tiled?edits[i].rgb:unpack_edit(texelFetch(encoded_edit,q,0).rgb);
         sum+=w*e;ws+=w;wide_sum+=wide*e;wide_ws+=wide;total+=spatial;
         if(w>1e-5) { lo=min(lo,e);hi=max(hi,e); }
         float score=dz*dz+dg*dg+.05*dot(dist,dist);
@@ -72,6 +85,23 @@ void main() {
     // Wide, surface-matched low frequencies separate lighting/color from
     // fine structure; no full-resolution source texture is amplified.
     vec3 coarse=wide_ws>1e-6?wide_sum/wide_ws:spatial;
+    float span=max((depth-zMin)/max(depth,.00001),(zMax-depth)/max(zMax,.00001));
+    float haze=distant?farField*smoothstep(.12,.45,span)*(1.-smoothstep(.12,.48,contrast)):0.;
+    // A weak fog silhouette can carry a narrow, unsupported NR overshoot.
+    // Bound it by edits beyond the 4x4 footprint on the two sides of the
+    // depth edge. Never taper a uniform lighting correction at the edge.
+    if(haze>0.) {
+        ivec2 mid=ivec2(floor(at+.5));
+        ivec2 dx=ivec2(3,0),dy=ivec2(0,3);
+        float zx=abs(readDepth(clamp(mid+dx,ivec2(0),last))-readDepth(clamp(mid-dx,ivec2(0),last)));
+        float zy=abs(readDepth(clamp(mid+dy,ivec2(0),last))-readDepth(clamp(mid-dy,ivec2(0),last)));
+        ivec2 dir=zx>=zy?dx:dy;
+        vec3 left=unpack_edit(texelFetch(encoded_edit,clamp(mid-dir,ivec2(0),last),0).rgb);
+        vec3 right=unpack_edit(texelFetch(encoded_edit,clamp(mid+dir,ivec2(0),last),0).rgb);
+        vec3 lower=min(left,right)-.006,upper=max(left,right)+.006;
+        edit=mix(edit,clamp(mix(spatial,coarse,.85),lower,upper),haze);
+        coarse=mix(coarse,clamp(coarse,lower,upper),haze);
+    }
     vec3 fine=edit-coarse;
     vec2 mv=texelFetch(full_motion,p,0).xy*vec2(c.size);
     float motion=any(isnan(mv))||any(isinf(mv))?1e6:length(mv);
@@ -88,4 +118,36 @@ void main() {
         mix(original+floor_value*(gain-1.0),original*gain,greaterThanEqual(original,vec3(floor_value)));
     imageStore(proxy_result,p,vec4(encode(pu),1));
     imageStore(result,p,vec4(encode(nu),1));
+}
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    bool outside=any(greaterThanEqual(p,ivec2(c.size)));
+    if(c.mode==0u) {
+        if(outside) return;
+        vec3 e=edit_at(p);
+        imageStore(result,p,vec4(.5+.5*e/(1.0+abs(e)),1));
+        return;
+    }
+    ivec2 last=ivec2(c.low_size)-1;
+    ivec2 origin=lowBase(ivec2(gl_WorkGroupID.xy)*8)-1;
+    bool tiled=all(lessThanEqual(c.low_size,c.size));
+    if(tiled) {
+        for(int i=int(gl_LocalInvocationIndex);i<121;i+=64) {
+            ivec2 q=clamp(origin+ivec2(i%11,i/11),ivec2(0),last);
+            edits[i]=vec4(unpack_edit(texelFetch(encoded_edit,q,0).rgb),texelFetch(neural,q,0).a);
+            float z=readDepth(q);
+            depths[i]=vec2(z,1.-smoothstep(.002,.004,z));
+        }
+        barrier();
+    }
+    // Threads beyond the image still have to populate the tile and reach the barrier.
+    if(outside) return;
+    float z=texelFetch(full_depth,p,0).r;
+    if((c.linear_reference&2u)==0u) z=1.-z;
+    // Keep the entire wave on one path at silhouettes. The near path only
+    // drops terms multiplied by zero once farField has fully faded out.
+    bool nearOnly=subgroupAll(z>=.002);
+    if(!tiled) reconstruct(p,last,origin,z,false,true);
+    else if(nearOnly) reconstruct(p,last,origin,z,true,false);
+    else reconstruct(p,last,origin,z,true,true);
 }

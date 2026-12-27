@@ -64,9 +64,16 @@ cbuffer C : register(b0) {
 #if DITTO_FP16
 typedef float16_t hf;
 typedef float16_t3 hf3;
+typedef float16_t4 hf4;
 #else
 typedef float hf;
 typedef float3 hf3;
+typedef float4 hf4;
+#endif
+
+// D3D11 (FXC, SM 5.0: DITTO_DX11): HLSL 2021's select is HLSL 2018's per-component ?:
+#ifndef __HLSL_VERSION
+#define select(c, a, b) ((c) ? (a) : (b))
 #endif
 
 SamplerState linearClamp : register(s0);

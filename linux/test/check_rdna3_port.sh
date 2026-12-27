@@ -29,14 +29,13 @@ for name, method in [('optiscaler', 0), ('optiscaler-renodx', 0), ('addon', 1)]:
     assert cfg.getint('RenoDX', 'NRFastInterleavedPreset') == 1, name
     assert cfg.has_section('Temporal') and not cfg.has_section('Reuse'), name
     assert cfg.getint('Temporal', 'Interval') == 2, name
-    assert cfg.getint('Temporal','FGMode') == 0, name
-    assert cfg.getfloat('Temporal','FGStabilityStrength') == 0.65, name
-    for key in ['DetailContinuity','AdaptiveNRTransition','DisocclusionProtection','TemporalPrediction']:
-        assert not cfg.getboolean('Temporal', key), name
-    for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'NativeHistoryFilter', 'NativeMotionSampling', 'ForceDepthCapture', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard']:
-        assert not cfg.getboolean('Temporal', key), name
-    for key in ['NetworkHistory', 'NetworkHistoryFast', 'FusedHistory']:
-        assert cfg.getboolean('Temporal', key), name
+    assert cfg.getint('Temporal','FGMode') == 2, name
+    assert cfg.getfloat('Temporal','FGStabilityStrength') == 1.0, name
+    assert cfg.getint('Temporal','ReleaseMs') == 100, name
+    for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'ForceDepthCapture', 'BackgroundLightingCache', 'DarkRegionConfidence', 'BidirectionalMotionValidation', 'TemporalDerivativeLimiter']:
+        assert not cfg.getboolean('Temporal', key), (name,key)
+    for key in ['HoleFill', 'NetworkHistory', 'NetworkHistoryFast', 'FusedHistory', 'NativeHistoryFilter', 'NativeMotionSampling', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard', 'DetailContinuity', 'AdaptiveNRTransition', 'DisocclusionProtection', 'TemporalPrediction', 'MotionCompensatedRelease', 'AdaptiveDarkeningLimit']:
+        assert cfg.getboolean('Temporal', key), (name,key)
     for key in ['AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'TemporalDetail', 'ReactiveMask', 'VarianceClipping', 'DetailRecovery', 'GlobalPhase']:
         assert not cfg.has_option('Temporal', key), name
     assert cfg.getint('Temporal', 'HistoryFrames') == 2, name

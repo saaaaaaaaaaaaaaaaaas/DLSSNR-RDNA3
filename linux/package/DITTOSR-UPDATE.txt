@@ -1,6 +1,6 @@
-NR Control: Ditto Relight 0.5.4 local update (Linux/Proton x86_64 RDNA3)
+NR Control: Ditto Relight 0.7.1 port local update (Linux/Proton x86_64 RDNA3)
 
-Requires an existing RDNA3 0.0.9 installation and the OptiScaler route.
+Requires a compatible RDNA3 installation and the OptiScaler route.
 Exit the game. Back up OptiScaler/plugins/dlssnr-amd.asi and the entire
 existing dlssnr-amd/shaders/renodx folder outside the game folder.
 Merge this archive's OptiScaler and dlssnr-amd folders into the game folder.

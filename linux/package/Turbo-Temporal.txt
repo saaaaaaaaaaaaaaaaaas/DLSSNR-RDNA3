@@ -11,8 +11,7 @@ Interval accepts 2..4. Old [Reuse] settings are retired on RDNA3.
 HistoryFrames selects one (original) or two previous frames (default).
 OpticalFlowLite is off by default. Enable it to refine fine-detail motion;
 lighting keeps using engine motion. OpticalFlowResolution accepts 25, 50 or
-100 percent of the NR input dimensions (default 50). These are independent
-controls in the same NR Control section. One history + flow off is the baseline.
+100 percent of the NR input dimensions (default 50). These settings remain in the INI. One history + flow off is the baseline.
 
 Use the normal installer with your own DLL/models. No model is included.
 Motion results and remaining game/HDR/FG limitations are documented in
@@ -22,20 +21,20 @@ NetworkHistory restores Pre and Post history on full frames after skips.
 NetworkHistoryFast and FusedHistory reduce the cost with HistoryFrames=2.
 All three default on. See Z1E-011-8-RELEASE.md for profiles and tuning.
 
-For dark scenes try profiles/balanced-dark.ini. ShadowResidual transfers
+ShadowResidual transfers
 a bounded lighting correction near black. NoiseAwareHistory tolerates
 small color fluctuations. DarkExposureGuard limits local exposure jumps.
-All three are optional and off by default. Check moving edges for trails.
+All three default on. Check moving edges for trails.
 
 Optional stabilization before frame generation
 ----------------------------------------------
-FGMode = 0 disables all four switches. Set 1 for a manual comparison with any
-provider or with generation off. Set 2 for automatic XeSS MFG via OptiScaler's
+FGMode = 0 disables all ten switches. Set 1 for a manual comparison with any
+provider or with generation off. The default is 2 for automatic XeSS MFG via OptiScaler's
 NGX provider. Auto applies one third of FGStabilityStrength at x2, two thirds at
 x3 and the full value at x4 or higher. Missing or expired provider data disables
-the effects. FGStabilityStrength accepts 0..1 and defaults to 0.65.
+the effects. FGStabilityStrength accepts 0..1 and defaults to 1.0.
 
-Enable individual switches in [Temporal]. All four default to 0.
+Six effects default on. Edit individual switches in [Temporal].
 DetailContinuity preserves compatible texture when confidence drops.
 AdaptiveNRTransition smooths lighting and detail on a full NR refresh.
 DisocclusionProtection rejects uncertain detail at motion boundaries. Enable
@@ -43,10 +42,26 @@ HoleFill to borrow compatible lighting for newly exposed surfaces.
 TemporalPrediction extends consistent log-luminance trends on skipped frames.
 It can increase error when lighting fluctuates. Test separately.
 
+To restore the motion preset, select Apply XeFG motion settings in NR Control.
+This sets Auto, strength 1, Release 100 ms, two histories, shadow guards and
+native history/motion/depth filters. It enables the four effects above plus
+MotionCompensatedRelease and AdaptiveDarkeningLimit. The other four effects
+remain available through the INI. The interval and depth capture stay unchanged.
+
+BackgroundLightingCache samples compatible lighting from the older history.
+It needs two histories, HoleFill, depth and a positive depth tolerance.
+MotionCompensatedRelease separates color and lighting response times.
+Use ReleaseMs above zero. Dark lighting responds more slowly.
+DarkRegionConfidence tolerates small chroma noise in moving shadows.
+BidirectionalMotionValidation estimates inverse motion from the available
+backward vectors and reduces detail trust at conflicting correspondences.
+TemporalDerivativeLimiter limits abrupt changes in the NR lighting correction.
+AdaptiveDarkeningLimit weakens uncertain darkening at moving edges and holes.
+
 None of these settings changes Interval or invokes extra NR evaluations.
 
 Release (ReleaseMs under [Temporal], 0 to 500 ms) controls the time to
-cover 90% of a steady change in log RGB gain on a trusted surface. At 0
-(default) the original adaptive response applies. Start at 60 to 100 ms.
+cover 90% of a steady change in log RGB gain on a trusted surface. The default is 100 ms.
+Set 0 for the original adaptive response.
 Higher values can make lighting trail behind a moving camera. The slider
 uses real frame timing, independent of the number of generated frames.

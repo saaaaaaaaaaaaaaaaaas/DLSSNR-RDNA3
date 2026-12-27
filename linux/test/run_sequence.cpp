@@ -116,6 +116,12 @@ int main(int argc, char** argv) try {
         t.adaptive_nr_transition=bool(mask&2);
         t.disocclusion_protection=bool(mask&4);
         t.temporal_prediction=bool(mask&8);
+        t.background_lighting_cache=bool(mask&16);
+        t.motion_compensated_release=bool(mask&32);
+        t.dark_region_confidence=bool(mask&64);
+        t.bidirectional_motion_validation=bool(mask&128);
+        t.temporal_derivative_limiter=bool(mask&256);
+        t.adaptive_darkening_limit=bool(mask&512);
         if(const char* s=std::getenv("RUN_SEQUENCE_FG_STRENGTH")) t.fg_strength=std::strtof(s,nullptr);
     }
     if(std::getenv("RUN_SEQUENCE_QUALITY")) {

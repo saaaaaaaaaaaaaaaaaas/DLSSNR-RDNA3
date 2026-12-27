@@ -21,7 +21,7 @@ namespace nr {
 struct TemporalSettings {
     bool enabled = true;
     int interval = 2;
-    int release_ms = 0; // time to cover 90% of a stable log RGB gain change
+    int release_ms = 100; // time to cover 90% of a stable log RGB gain change
     float depth = 0.05f;
     float color = 0.08f;
     bool hole_fill = true;
@@ -33,20 +33,27 @@ struct TemporalSettings {
     bool network_history = true;
     bool network_history_fast = true;
     bool fused_history = true;
-    bool shadow_residual = false;
-    bool noise_aware_history = false;
-    bool dark_exposure_guard = false;
-    int fg_mode = 0; // 1 manual, 2 automatic via the OptiScaler provider
-    float fg_strength = 0.65f;
-    bool detail_continuity = false;
-    bool adaptive_nr_transition = false;
-    bool disocclusion_protection = false;
-    bool temporal_prediction = false;
+    bool shadow_residual = true;
+    bool noise_aware_history = true;
+    bool dark_exposure_guard = true;
+    int fg_mode = 2; // 1 manual, 2 automatic via the OptiScaler provider
+    float fg_strength = 1.0f;
+    bool detail_continuity = true;
+    bool adaptive_nr_transition = true;
+    bool disocclusion_protection = true;
+    bool temporal_prediction = true;
+    bool background_lighting_cache = false;
+    bool motion_compensated_release = true;
+    bool dark_region_confidence = false;
+    bool bidirectional_motion_validation = false;
+    bool temporal_derivative_limiter = false;
+    bool adaptive_darkening_limit = true;
 
-    bool native_history_filter = false;
-    bool native_motion_sampling = false;
+
+    bool native_history_filter = true;
+    bool native_motion_sampling = true;
     bool force_depth_capture = false;
-    bool native_depth_selection = false;
+    bool native_depth_selection = true;
     int history_frames = 2;
     bool optical_flow_lite = false;
     int optical_flow_resolution = 50; // percent of the NR input width/height

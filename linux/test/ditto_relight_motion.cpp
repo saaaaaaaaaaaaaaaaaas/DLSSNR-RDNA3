@@ -63,7 +63,8 @@ struct MotionTest : Test {
         vkCmdDispatch(cmd,(p.width+7)/8,(p.height+7)/8,1);barrier();
     }
     std::vector<float> motion(const char* shaders,const std::filesystem::path& output,float scale,bool lighting,bool identity,bool inverted,uint32_t mode=4,float ao=.75f,float gi=2.f,bool before_nr=true,float light=1.25f,float detail=1.25f,float sharp=1.f,bool still=false,float forced_mv=0.f,bool compression=false) {
-        const uint32_t W=321,H=181,F=20;
+        const bool fog=std::getenv("NR_TEST_DITTO_FOG")!=nullptr;
+        const uint32_t W=fog?1130:321,H=fog?470:181,F=fog?32:20;
         nr::renodx::StageConfig c{};c.shaders=shaders;c.width=W;c.height=H;c.nr_width=std::max(1u,uint32_t(std::lround(W*scale)));c.nr_height=std::max(1u,uint32_t(std::lround(H*scale)));
         c.hdr_flag=true;c.frame_format=VK_FORMAT_R16G16B16A16_SFLOAT;c.settings.look_upsample=mode;c.settings.resolution_scale=scale;
 #ifndef NR_DITTO_BASELINE
@@ -89,6 +90,17 @@ struct MotionTest : Test {
             const float angle=.035f*scene,cs=std::cos(angle),sn=std::sin(angle),cx=90.f+4.f*scene;
             for(unsigned y=0;y<H;y++) for(unsigned x=0;x<W;x++) {
                 const size_t i=size_t(y)*W+x,k=4*i;
+                if(fog) {
+                    // A small blue difference crosses the analytic network's gain threshold.
+                    const bool tower=(x/80)%2;
+                    z[i]=.1f/(tower?160.f:650.f);
+                    input[k]=input[k+1]=.25f;
+                    // The upper strip has the same color on either side of a
+                    // depth step. Attenuating gain there paints a false outline.
+                    input[k+2]=(tower||y<24)?.37f:.38f;
+                    input[k+3]=.375f;
+                    continue;
+                }
                 const float xx=cs*(x-cx)+sn*(float(y)-H*.5f),yy=-sn*(x-cx)+cs*(float(y)-H*.5f);
                 const bool object=std::abs(xx)<4.f&&std::abs(yy)<H*.4f;
                 const float texture=.28f+.06f*std::sin((x+scene*1.25f)*1.7f)*std::cos(y*1.1f);
@@ -116,6 +128,31 @@ struct MotionTest : Test {
                 max_alpha=std::max(max_alpha,std::abs(answer[k+3]-input[k+3]));
             }
         }
+        if(fog) {
+            double edge=0,inside=0;
+            unsigned n=0;
+            for(unsigned y=30;y<H-30;y++) for(unsigned x=80;x<W-80;x+=80) {
+                auto gain=[&](unsigned u){return answer[4*(y*W+u)]/input[4*(y*W+u)];};
+                edge+=std::abs(gain(x)-gain(x-1));
+                inside+=std::abs(gain(x+30)-gain(x-30));
+                ++n;
+            }
+            printf("Fog lighting=%d edge=%g interior=%g alpha=%g\n",lighting,edge/n,inside/n,max_alpha);
+            assert(calls==F&&max_alpha<.002f);
+            if(!lighting) {
+                float rim=0;
+                for(unsigned x=80;x<W-80;x+=80) for(int dx=-4;dx<=4;dx++) {
+                    const size_t k=4*(12*W+x);
+                    for(int j=0;j<3;j++)
+                        rim=std::max(rim,std::abs(answer[k+4*dx+j]-answer[k+4*20+j]));
+                }
+                printf("Uniform fog strip max RGB deviation=%g\n",rim);
+                assert(rim<.001f);
+            }
+            if(lighting) assert(edge/n<.025);
+            else assert(inside/n>.3 && edge<.5*inside);
+            return answer;
+        }
         const double rmse=std::sqrt(error/count),edge_rmse=std::sqrt(edge_error/edges);
         printf("Motion scale=%.2f compression=%d lighting=%d identity=%d reverse=%d mode=%u RMSE=%.6f edge=%.6f alpha=%g calls=%u effect=%g\n",scale,compression,lighting,identity,inverted,mode,rmse,edge_rmse,max_alpha,calls,effect);fflush(stdout);
         assert(calls==F&&max_alpha<.002f);
@@ -136,6 +173,10 @@ struct MotionTest : Test {
 int main(int argc,char** argv) {
     if(argc!=4) {puts("usage: ditto-relight-motion <renodx shaders> <test network.spv> <output directory>");return 2;}
     nr::set_log_sink(log_sink);MotionTest t(argv[2]);
+    if(std::getenv("NR_TEST_DITTO_FOG")) {
+        for(bool lighting:{false,true}) t.motion(argv[1],argv[3],.9f,lighting,false,true);
+        return 0;
+    }
     if(std::getenv("NR_TEST_SPATIAL")) {
         for(float scale:{.25f,.33f,.5f,1.f}) {
             for(bool identity:{true,false})

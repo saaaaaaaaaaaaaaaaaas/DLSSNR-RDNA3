@@ -192,12 +192,15 @@ def main():
         if (config.getint('Temporal', 'HistoryFrames') != 2 or config.getboolean('Temporal', 'OpticalFlowLite') or
                 config.getint('Temporal', 'OpticalFlowResolution') != 50):
             raise ValueError('incorrect two-history/flow defaults: ' + name)
-        for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'NativeHistoryFilter', 'NativeMotionSampling', 'ForceDepthCapture', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard']:
+        if (config.getint('Temporal','FGMode') != 2 or config.getint('Temporal','ReleaseMs') != 100 or
+                config.getfloat('Temporal','FGStabilityStrength') != 1.0):
+            raise ValueError('incorrect XeFG defaults in ' + name)
+        for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'ForceDepthCapture', 'BackgroundLightingCache', 'DarkRegionConfidence', 'BidirectionalMotionValidation', 'TemporalDerivativeLimiter']:
             if config.getboolean('Temporal', key):
-                raise ValueError('unexpected temporal default: ' + key)
-        for key in ['NetworkHistory', 'NetworkHistoryFast', 'FusedHistory']:
+                raise ValueError('unexpected temporal default for ' + key)
+        for key in ['HoleFill', 'NetworkHistory', 'NetworkHistoryFast', 'FusedHistory', 'NativeHistoryFilter', 'NativeMotionSampling', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard', 'DetailContinuity', 'AdaptiveNRTransition', 'DisocclusionProtection', 'TemporalPrediction', 'MotionCompensatedRelease', 'AdaptiveDarkeningLimit']:
             if not config.getboolean('Temporal', key):
-                raise ValueError('missing history fix: ' + key)
+                raise ValueError('missing temporal default for ' + key)
         if config.getboolean('RenoDX', 'NRDittoRelight'):
             raise ValueError('Ditto Lighting must default off: ' + name)
         for key, default in (('NRReconstructionLight', 1.25), ('NRReconstructionDetail', 1.25), ('NRDittoSharpness', 1.0)):
