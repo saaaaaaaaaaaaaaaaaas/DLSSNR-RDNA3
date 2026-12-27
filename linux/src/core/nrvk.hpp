@@ -1655,8 +1655,17 @@ struct Runner {
             if (zero_buffer && zero_bytes) {
                 vkCmdFillBuffer(cmd, zero_buffer, 0, zero_bytes, zero_value);
                 if (zero_twin && zero_twin_bytes) vkCmdFillBuffer(cmd, zero_twin, 0, zero_twin_bytes, zero_value);
-                for (const auto& pr : poison)
-                    vkCmdFillBuffer(cmd, zero_buffer, pr.first, pr.second, poison_value);
+                if (!poison.empty()) {
+                    VkMemoryBarrier order{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                    order.srcAccessMask = order.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         0, 1, &order, 0, nullptr, 0, nullptr);
+                    for (const auto& pr : poison) {
+                        vkCmdFillBuffer(cmd, zero_buffer, pr.first, pr.second, poison_value);
+                        if (zero_twin && (pr.first + pr.second) <= zero_twin_bytes / 2)
+                            vkCmdFillBuffer(cmd, zero_twin, 2 * pr.first, 2 * pr.second, poison_value);
+                    }
+                }
                 VkMemoryBarrier zb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
                 zb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
                 zb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;

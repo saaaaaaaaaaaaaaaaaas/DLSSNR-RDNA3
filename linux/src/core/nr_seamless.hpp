@@ -14,18 +14,18 @@ namespace nr {
 // completion wait. The owning Runtime already serializes its command buffers.
 struct SeamlessHistory {
     nrvk::Context* ctx{};
-    nrvk::Context::Image residual[3]{}, guide[3]{}, projected{};
-    nrvk::Context::Image tone[3]{}, target[3]{}, statistics[3]{};
-    nrvk::Context::Image engine_motion[3]{}, flow_features{}, flow_field{};
+    nrvk::Context::Image residual[2]{}, guide[3]{}, projected{};
+    nrvk::Context::Image tone[2]{}, target[2]{}, statistics[2]{};
+    nrvk::Context::Image engine_motion{}, flow_features{}, flow_field{};
     nrvk::Context::Image projected_tone{}, projected_target{}, projected_statistics{}, fresh_gain{};
-    nrvk::Kernel reproject[3], flow_kernel[3];
+    nrvk::Kernel reproject[6], flow_kernel[3];
     VkSampler sampler{};
     nrvk::Context::Image phases[3]{};
     nrvk::Context::Image quality[3]{},refined_motion{};
     static constexpr uint32_t refine=256, global=1024, multiscale=2048;
     static constexpr uint32_t native_filter=1u<<15, native_depth=1u<<16, native_motion=1u<<17, capture_depth=1u<<18;
     static constexpr uint32_t network=4096, fast=8192, fused=16384;
-    nrvk::Kernel combined[3];
+    nrvk::Kernel combined[6];
     VkSampler linear{};
     // Immutable sets per guide bank and native history slot pair.
     struct Bindings { nrvk::Kernel project, pre, post; };
@@ -52,7 +52,12 @@ struct SeamlessHistory {
     static_assert(sizeof(NetworkPush)==48);
     uint32_t allocations{};
     bool track_phases=false;
-    uint32_t stability{}, options{}, interval{}, current{};
+    uint32_t stability{}, options{}, interval{}, current{}, rotation{}, idle_frames{};
+    // Guide rotation has period three. The older lighting fields have their
+    // last reader in project(), before the update dispatch writes that bank.
+    // Motion is replaced only in compose after all previous-motion reads.
+    uint32_t lighting_bank() const { return rotation & 1u; }
+    uint32_t rotations() const { return banks == 3 ? 6u : 2u; }
     bool have{};
     uint32_t history_samples{};
     uint32_t banks=2, valid_frames=0, flow_divisor=2;
@@ -95,15 +100,16 @@ struct SeamlessHistory {
                (!flow||flow_divisor==uint32_t(resolution<=25?4:resolution<=50?2:1));
     }
     static void check_extension(const std::filesystem::path& path,uint32_t binding,uint32_t offset) {
-        const auto code=nrvk::read_spirv(path.string());bool fields=false,push=false;
+        const auto code=nrvk::read_spirv(path.string());bool fields=false,push=false,compact=binding!=31 && binding!=33;
         for(size_t i=5;i<code.size();) {
             const uint32_t n=code[i]>>16,op=code[i]&0xffffu;
             if(!n||i+n>code.size()) break;
             if(op==71&&n==4&&code[i+2]==33&&code[i+3]==binding) fields=true;
+            if(op==72&&n==5&&code[i+3]==35&&code[i+4]==72) compact=true;
             if(op==72&&n==5&&code[i+3]==35&&code[i+4]==offset) push=true;
             i+=n;
         }
-        if(!fields||!push) throw std::runtime_error("Temporal pair/flow shader ABI mismatch: update the runtime and all runtime adapter folders together: "+path.string());
+        if(!fields||!push||!compact) throw std::runtime_error("Temporal pair/flow shader ABI mismatch: update the runtime and all runtime adapter folders together: "+path.string());
     }
 
     static void check_shader(const std::filesystem::path& path) {
@@ -174,25 +180,28 @@ struct SeamlessHistory {
                 // Keep the same descriptor layout with correction disabled.
                 phases[k]=c.image(phase?shown.w:1,phase?shown.h:1,VK_FORMAT_R16G16B16A16_SFLOAT,false);
                 c.transition(phases[k],VK_IMAGE_LAYOUT_GENERAL);
-                residual[k]=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,true,false);
                 guide[k]=c.image(shown.w,shown.h,VK_FORMAT_R32G32B32A32_SFLOAT,true,false);
+                vkDestroySampler(c.device,guide[k].sampler,nullptr);guide[k].sampler=VK_NULL_HANDLE;
+                c.transition(guide[k],VK_IMAGE_LAYOUT_GENERAL);
+                if(k>=2) continue;
+                residual[k]=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,true,false);
                 for(auto* field : {&tone[k],&target[k],&statistics[k]}) {
                     *field=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,true,false);
                     vkDestroySampler(c.device,field->sampler,nullptr);field->sampler=VK_NULL_HANDLE;
                     c.transition(*field,VK_IMAGE_LAYOUT_GENERAL);
                 }
                 vkDestroySampler(c.device,residual[k].sampler,nullptr);residual[k].sampler=VK_NULL_HANDLE;
-                vkDestroySampler(c.device,guide[k].sampler,nullptr);guide[k].sampler=VK_NULL_HANDLE;
-                c.transition(residual[k],VK_IMAGE_LAYOUT_GENERAL);c.transition(guide[k],VK_IMAGE_LAYOUT_GENERAL);
-                if(pair) {
-                    engine_motion[k]=c.image(banks==3?shown.w:1,banks==3?shown.h:1,VK_FORMAT_R32G32_SFLOAT,true,false);
-                    vkDestroySampler(c.device,engine_motion[k].sampler,nullptr);engine_motion[k].sampler=VK_NULL_HANDLE;
-                    c.transition(engine_motion[k],VK_IMAGE_LAYOUT_GENERAL);
+                c.transition(residual[k],VK_IMAGE_LAYOUT_GENERAL);
+                if(pair && k==0) {
+                    engine_motion=c.image(banks==3?shown.w:1,banks==3?shown.h:1,VK_FORMAT_R32G32_SFLOAT,true,false);
+                    vkDestroySampler(c.device,engine_motion.sampler,nullptr);engine_motion.sampler=VK_NULL_HANDLE;
+                    c.transition(engine_motion,VK_IMAGE_LAYOUT_GENERAL);
                 }
             }
             projected=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,false);
             c.transition(projected,VK_IMAGE_LAYOUT_GENERAL);
             for(auto* field : {&projected_tone,&projected_target,&projected_statistics,&fresh_gain}) {
+                if(pair && field==&projected_target) continue;
                 const bool sampled=field==&fresh_gain && (flags&fused);
                 *field=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,sampled,false);
                 if(sampled) {vkDestroySampler(c.device,field->sampler,nullptr);field->sampler=VK_NULL_HANDLE;}
@@ -205,26 +214,28 @@ struct SeamlessHistory {
                 c.transition(flow_field,VK_IMAGE_LAYOUT_GENERAL);
                 if(flow) {flow_features=c.image(fw,fh,VK_FORMAT_R32G32_SFLOAT,false);c.transition(flow_features,VK_IMAGE_LAYOUT_GENERAL);}
             }
-            for(uint32_t k=0;k<banks;++k) {
+            for(uint32_t r=0;r<rotations();++r) {
+                const uint32_t k=r%banks, read=r&1u, write=read^1u;
                 const uint32_t next=(k+1)%banks,older=(k+banks-1)%banks;
-                auto rs=residual[k],gs=guide[k],ts=tone[k],as=target[k],ss=statistics[k];
+                auto rs=residual[read],gs=guide[k],ts=tone[read],as=target[read],ss=statistics[read];
                 rs.sampler=gs.sampler=ts.sampler=as.sampler=ss.sampler=sampler;
                 const auto path=(shaders/(pair?"runtime_seamless_pair.spv":"runtime_seamless.spv")).string();
-                std::vector<nrvk::Context::Image*> images{&shown,&answer,&motion,&depth,&rs,&gs,&projected,&residual[next],&guide[next],
-                    &ts,&as,&ss,&projected_tone,&projected_target,&projected_statistics,
-                    &tone[next],&target[next],&statistics[next],&fresh_gain};
-                auto r2=residual[older],g2=guide[older],t2=tone[older],a2=target[older],s2=statistics[older],mv=engine_motion[k],of=flow_field;
+                std::vector<nrvk::Context::Image*> images{&shown,&answer,&motion,&depth,&rs,&gs,&projected,&residual[write],&guide[next],
+                    &ts,&as,&ss,&projected_tone,pair?&fresh_gain:&projected_target,&projected_statistics,
+                    &tone[write],&target[write],&statistics[write],&fresh_gain};
+                auto r2=residual[write],g2=guide[older],t2=tone[write],a2=target[write],s2=statistics[write],mv=engine_motion,of=flow_field;
                 if(pair) {
                     r2.sampler=g2.sampler=t2.sampler=a2.sampler=s2.sampler=mv.sampler=of.sampler=sampler;
-                    images.insert(images.end(),{&r2,&g2,&t2,&a2,&s2,&mv,&engine_motion[next],&of});
+                    images.insert(images.end(),{&r2,&g2,&t2,&a2,&s2,&mv,&engine_motion,&of});
                 }
                 images.insert(images.end(),{&phases[k],&phases[next],&quality[k],&quality[next],&refined_motion});
-                reproject[k].create(c,path,{},pair?sizeof(PairPush):sizeof(Push),images);
+                reproject[r].create(c,path,{},pair?sizeof(PairPush):sizeof(Push),images);
                 if(flags&fused) {
                     auto source=answer;source.sampler=linear;
                     images.insert(images.end(),{&guide[older],&source});
-                    combined[k].create(c,(shaders/"runtime_seamless_fused.spv").string(),{},sizeof(PairPush),images);
+                    combined[r].create(c,(shaders/"runtime_seamless_fused.spv").string(),{},sizeof(PairPush),images);
                 }
+                if(r>=banks) continue; // transport and flow only rotate with guide
                 // After reproject(), older has no more readers. At the next
                 // evaluation older becomes next, read here before finish()
                 // replaces next with the new colour/depth guide. The two
@@ -254,11 +265,12 @@ struct SeamlessHistory {
         b.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&b,0,nullptr,0,nullptr);
     }
-    void dispatch(VkCommandBuffer cmd,const nrvk::Kernel& k,const Push& p) {
+    void dispatch(VkCommandBuffer cmd,const nrvk::Kernel& k,const Push& p,bool full_projection=false) {
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
         if(pair) {
             PairPush pp{};std::memcpy(&pp,&p,60);pp.samples=p.samples;pp.options=p.options;pp.padding=p.padding;
+            pp.reserved[3]=full_projection; // offset 72, projected target aliases fresh gain
             pp.reserved[1]=stability; // offset 64 in both layouts
             pp.older_valid=banks==3&&p.valid&&valid_frames>=2;pp.flow_enabled=flow_enabled;pp.flow_divisor=flow_divisor;
             vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pp),&pp);
@@ -287,8 +299,8 @@ struct SeamlessHistory {
                 vkCmdDispatch(cmd,(flow_field.w+7)/8,(flow_field.h+7)/8,1);barrier(cmd);
             }
         }
-        if(p.options&refine) {p.mode=7;dispatch(cmd,reproject[current],p);}
-        p.samples=p.valid?history_samples:0;p.mode=0;dispatch(cmd,p.padding && full?combined[current]:reproject[current],p);
+        if(p.options&refine) {p.mode=7;dispatch(cmd,reproject[rotation],p);}
+        p.samples=p.valid?history_samples:0;p.mode=0;dispatch(cmd,p.padding && full?combined[rotation]:reproject[rotation],p,full);
     }
     // On a full frame the normal path copies the projection back to the
     // native read slot. Fast sets read the recycled guide directly. Stage
@@ -336,14 +348,14 @@ struct SeamlessHistory {
     void finish(VkCommandBuffer cmd,Push p,bool full) {
         if(full) {anchored=bool(p.options&network);links=0;}
         p.samples=p.valid?history_samples:0;
-        if(full) {p.mode=4;dispatch(cmd,reproject[current],p);} // fresh log-gain, computed once per model pixel
-        const auto& update=(!full && p.padding)?combined[current]:reproject[current];
+        if(full) {p.mode=4;dispatch(cmd,reproject[rotation],p);} // fresh log-gain, computed once per model pixel
+        const auto& update=(!full && p.padding)?combined[rotation]:reproject[rotation];
         p.mode=full?1:2;dispatch(cmd,update,p);
-        if(p.options&multiscale) {p.mode=6;dispatch(cmd,reproject[current],p);}
-        if(p.options&(global|multiscale)) {p.mode=5;dispatch(cmd,reproject[current],p);}
+        if(p.options&multiscale) {p.mode=6;dispatch(cmd,reproject[rotation],p);}
+        if(p.options&(global|multiscale)) {p.mode=5;dispatch(cmd,reproject[rotation],p);}
         p.mode=3;dispatch(cmd,update,p); // identical composition on both cadence phases
         history_samples=p.valid?std::min(history_samples+1,3u):1u;
-        current=(current+1)%banks;have=true;valid_frames=std::min(valid_frames+1,2u);
+        rotation=(rotation+1)%rotations();current=rotation%banks;have=true;valid_frames=std::min(valid_frames+1,2u);
     }
     void release() {
         if(!ctx) return;
@@ -364,10 +376,10 @@ struct SeamlessHistory {
         ctx->destroy(projected);
         for(auto* fields : {&tone,&target,&statistics}) for(auto& im:*fields) ctx->destroy(im);
         for(auto* im : {&projected_tone,&projected_target,&projected_statistics,&fresh_gain}) ctx->destroy(*im);
-        for(auto& im:engine_motion) ctx->destroy(im);
+        ctx->destroy(engine_motion);
         ctx->destroy(flow_features);ctx->destroy(flow_field);
         if(sampler) vkDestroySampler(ctx->device,sampler,nullptr);
-        sampler=VK_NULL_HANDLE;ctx=nullptr;have=false;history_samples=0;valid_frames=0;current=0;
+        sampler=VK_NULL_HANDLE;ctx=nullptr;have=false;history_samples=0;valid_frames=0;current=rotation=0;
     }
     ~SeamlessHistory() { release(); }
 };

@@ -453,7 +453,6 @@ std::vector<uint8_t> slurp(const std::string& p) {
 // quantiser's step), s_n = max|Wr_n| * clip[ci_n] / 7, q = clamp(rint(Wr / s), -8, 7) + correction, and the folded
 // constant c_n = Wsel_n . muX - s_n * q_n . nu (nu = mean quantised input + zero point - 8); the rebuilt q is the
 // solved one bit for bit.
-static std::map<std::pair<int, int>, std::vector<uint8_t>> g_i4_wsave;   // ViT e4m3 weights [N][K] by (block, layer)
 static float i4_e4m3(uint8_t c) {   // the solver's table: both NaN codes read as 0
     if ((c & 0x7f) == 0x7f) return 0.0f;
     const int e = (c >> 3) & 15, m = c & 7;
@@ -1851,12 +1850,12 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     // The installed int4 weights file is read once per build (the arena probe build inside it uses the same copy) and
     // let go when the build ends, as are the ViT weight copies: nothing int4 stays in host memory after a build.
     g_hs_folded.clear(); g_qkv4_blocks.clear(); g_swi4_eoff.clear();
-    if (!arena_probe) { g_i4_wsave.clear(); i4_store_reset(); }
+    if (!arena_probe) { i4_store_reset(); }
     struct I4OutScope {
         std::string path; std::vector<I4Entry> list; bool out = false, top = false;
         ~I4OutScope() {
             if (out) g_i4_out = nullptr;
-            if (top) { g_i4_wsave.clear(); i4_store_reset(); }
+            if (top) { i4_store_reset(); }
         }
     } i4_out_scope;
     i4_out_scope.top = !arena_probe;
@@ -2477,6 +2476,10 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         const Step& s = *ps;
         const Shape sh = shape_of(s);
         Disp d{&s};
+#if NR_INT4
+        // Only the current QKV dispatch needs canonical bytes until route selection.
+        std::vector<uint8_t> qkv4_source;
+#endif
         char base[1024];   // (UTF-8 paths: 3 bytes a CJK letter)
         if (sh.fam == F_FSWIN || sh.fam == F_DS || sh.fam == F_UPS) {
             const bool pre = s.type == "CCTinlayoutFusedPreBlockSwin1H";
@@ -2515,9 +2518,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
 #else
 #define NR_HS_FOLDED(on, v) (v)
 #endif
-            p.e_off = uint32_t(put(tin::tile_blocked(
-                load_e4m3_requantised(std::string(base) + ".mlp_expand.bin", size_t(H) * C).data(),
-                size_t(H), size_t(C)), 256));
+            bool expand4 = false, qkv4 = false;
 #if NR_INT4
             // int4 layers, NR_SWI4_DIR: the multi-head MLP's expansion on int4 (fswin_t NR_SWI4). Files
             // b<block>l<layer>.x.aq.bin (C (1/step, zero)) and the .ex recovery tables (i4_obtain); with .y.aq.bin and
@@ -2598,14 +2599,19 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                     std::vector<uint8_t> rec(256, 0);
                     std::memcpy(rec.data(), rv, sizeof rv);
                     p.e_off = uint32_t(put(rec, 256));
+                    expand4 = true;
+                    qkv4 = rv[11] != 0;
                     g_swi4_eoff.insert(p.e_off);
                 }
             }
 #endif
+            if (!expand4) p.e_off = uint32_t(put(tin::tile_blocked(
+                load_e4m3_requantised(std::string(base) + ".mlp_expand.bin", size_t(H) * C).data(),
+                size_t(H), size_t(C)), 256));
             p.ct_off = uint32_t(put(tin::tile_blocked(
                 NR_HS_FOLDED(heads == 1, load_e4m3_requantised(std::string(base) + ".mlp_contract.bin", size_t(C) * Kc)).data(),
                 size_t(C), size_t(Kc)), 256));
-            p.qkv_off = uint32_t(put(tin::tile_blocked(
+            p.qkv_off = qkv4 ? UINT32_MAX : uint32_t(put(tin::tile_blocked(
                 load_e4m3_requantised(std::string(base) + ".qkv.bin", size_t(3 * C) * C).data(),
                 size_t(3 * C), size_t(C)), 256));
             p.op_off = uint32_t(put(tin::tile_blocked(
@@ -3824,7 +3830,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 std::fprintf(stderr, "b%dl%d: qkv is %zu B\n", s.block, s.layer, qkv.size());
                 return 1;
             }
-            p.w_off = uint32_t(put(tin::tile_blocked(qkv.data(), 1536, 512), 256));
+
             {
                 const std::vector<float> raw = load_f16(std::string(base) + ".attn_pos_bias.bin");
                 need_values(raw, 16u * 4096u, std::string(base) + ".attn_pos_bias.bin");
@@ -3909,6 +3915,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 }
             }
 #endif
+            if (d.kern != "attn4") p.w_off = uint32_t(put(tin::tile_blocked(qkv.data(), 1536, 512), 256));
             // gridZ is the head split: NR_HSPLIT=16 head groups, and the kernel
             // strides its head loop by gl_NumWorkGroups.z so any divisor is
             // correct. 16 is 3.33x over one.
@@ -4006,11 +4013,6 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                             w[(which*1024+row)*1024+k] = record[vit_qkv_weight_byte(which,row,k)];
             }
 #if NR_INT4
-            // int4 layers: the ViT weights as the solver saw them (canonical [N][K] e4m3), for the correction tables.
-            // Kept only for the expansion and the QKV, which read them below and then drop them.
-            if (i4_dir() && (s.type == "CCVit1DFfnExpand" || s.type == "CCVit1DQKV") &&
-                w.size() >= N * K)
-                g_i4_wsave[{s.block, s.layer}] = std::vector<uint8_t>(w.begin(), w.begin() + std::ptrdiff_t(N * K));
             // int4 helpers. A [N][K] int8 (-8..7) matrix -> nibble pairs, tile-blocked or in the
             // NR_I4_PAIR records; a side quantiser (1/step, zero) per
             // rotated channel -> the kernel's (a / sqrt(B), zero + 1.5*2^23) for an unnormalised H_B.
@@ -4128,7 +4130,18 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                     std::printf("b%dl%d: weight read as [K][N]\n", s.block, s.layer);
                 }
             }
-            p.w_off = uint32_t(put(tin::tile_blocked(w.data(), N, K), 256));
+            // Delay packing until the mixed kernels have selected their actual K.
+            bool defer_expand = false;
+#if NR_INT4
+            defer_expand = i4_k4 && s.type == "CCVit1DFfnExpand";
+            if (s.type == "CCVit1DQKV" && qkv_fused_norm && i4_dir()) {
+                char fn[512];
+                std::snprintf(fn, sizeof fn, "%s/b%d.qkv", i4_dir(), s.block);
+                if (i4_have(fn)) { w.resize(N * K); qkv4_source = std::move(w); }
+            }
+            if (!defer_expand && qkv4_source.empty())
+#endif
+                p.w_off = uint32_t(put(tin::tile_blocked(w.data(), N, K), 256));
             if (resid) {
                 const std::vector<float> g = load_f16(std::string(base) + ".skip_weight.bin");
                 if (g.size() < N) {
@@ -4255,16 +4268,11 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                     std::vector<uint8_t> q, scb;
                     if (const char* idir = i4_dir()) {
                         char pf[512]; std::snprintf(pf, sizeof pf, "%s/b%d.ex", idir, s.block);
-                        const auto sv = g_i4_wsave.find({s.block, s.layer});
-                        const auto pb = i4file("b%d.perm.bin", s.block);
-                        if (i4_have(pf) &&
-                            sv != g_i4_wsave.end() && pb.size() == 4096 * 2 && N == 4096) {
-                            std::vector<uint16_t> pm(4096); std::memcpy(pm.data(), pb.data(), pb.size());
-                            std::vector<uint8_t> ws(4096 * 1024);
-                            for (size_t j = 0; j < 4096; ++j) std::memcpy(&ws[j * 1024], &sv->second[size_t(pm[j]) * 1024], 1024);
-                            g_i4_wsave.erase(sv);
-                            const I4Mat im = i4_obtain(pf, ws, 4096, 1024, 16, i4file("b%d.ex.aq.bin", s.block));
-                            q = im.q; scb = im.sc;
+                        if (i4_have(pf) && N == 4096 && K == 1024) {
+                            // The validated expansion permutation was already applied to w.
+                            w.resize(N * K);
+                            auto im = i4_obtain(pf, w, N, K, 16, i4file("b%d.ex.aq.bin", s.block));
+                            q = std::move(im.q); scb = std::move(im.sc);
                         }
                     }
                     if (!q.empty()) {
@@ -4281,6 +4289,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 }
             }
 #endif
+            if (defer_expand && p.K) p.w_off = uint32_t(put(tin::tile_blocked(w.data(), N, K), 256));
             d.gx = uint32_t((M + mt - 1) / mt); d.gy = uint32_t(N / nt); d.gz = 1;
 #if NR_GEMM_REMAP_HOST
             // Two token tiles, then every output-channel tile, then the next two
@@ -4323,12 +4332,8 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 if (const char* idir = i4_dir()) {
                     char fn[512];
                     std::snprintf(fn, sizeof fn, "%s/b%d.qkv", idir, s.block);
-                    const auto sv = g_i4_wsave.find({s.block, s.layer});
-                    if (i4_have(fn) &&
-                        sv != g_i4_wsave.end()) {
-                        const std::vector<uint8_t> ws(sv->second.begin(), sv->second.begin() + 3072 * 1024);
-                        g_i4_wsave.erase(sv);
-                        const I4Mat im = i4_obtain(fn, ws, 3072, 1024, 16, slurp(std::string(fn) + ".aq.bin"));
+                    if (!qkv4_source.empty()) {
+                        const I4Mat im = i4_obtain(fn, qkv4_source, 3072, 1024, 16, slurp(std::string(fn) + ".aq.bin"));
                         const auto& q = im.q; const auto& scb = im.sc;
                         if (q.size() != 3072u * 1024u || scb.size() != 3072u * 8u) throw std::runtime_error("NR_I4_DIR: qkv w4/sc size");
                         const size_t kb = 512, nrec = kb / 32;
@@ -4497,7 +4502,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 PushGemm p{};
                 if(pd.push.size()!=sizeof p) throw std::runtime_error("packed GEMM push mismatch");
                 std::memcpy(&p,pd.push.data(),sizeof p);
-                pack_matrix(p.w_off,p.N,p.K);
+                if (p.K) pack_matrix(p.w_off,p.N,p.K);
                 continue;
             }
 #endif
@@ -4505,7 +4510,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 PushGemm p{};
                 if(pd.push.size()!=sizeof p) throw std::runtime_error("packed GEMM push mismatch");
                 std::memcpy(&p,pd.push.data(),sizeof p);
-                pack_matrix(p.w_off,p.N,p.K);
+                if (p.K) pack_matrix(p.w_off,p.N,p.K);
                 continue;
             }
             uint32_t C=0;
@@ -4586,7 +4591,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             pack_matrix(p.e_off,4*C,C);
             pack_matrix(p.mid_off,C,128);
             pack_matrix(p.ct_off,C,C);
-            pack_matrix(p.qkv_off,3*C,C);
+            if (p.qkv_off != UINT32_MAX) pack_matrix(p.qkv_off,3*C,C);
             pack_matrix(p.op_off,C,C);
         }
         std::printf("N-pair FP8 weight layout: %zu matrices\n",packed_count);
@@ -5939,19 +5944,19 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     // picture and no error (RDNA3 OPTIMIZED Ultra, 0.0.8.4-t17). block-routes.txt gives the encoder its own pipeline.
     {
         const std::string qm = spv_dir + "/int4-qkv.txt";
-        if (std::filesystem::exists(qm)) {
+        if (!g_qkv4_blocks.empty() || std::filesystem::exists(qm)) {
             std::set<std::string> q4;
             { std::ifstream f(nr::u8::path(qm)); std::string k; while (f >> k) q4.insert(k); }
             std::string bad;
             for (const Disp& d : disp) {
-                if (!q4.count(d.kern)) continue;
+                if (!q4.count(d.kern) && d.kern.rfind("fswin", 0) != 0) continue;
                 std::vector<int> blocks;
                 if (d.lo >= 0) for (int q = d.lo; q <= d.hi; ++q) blocks.push_back(run[size_t(q)]->block);
                 else if (d.s) blocks.push_back(d.s->block);
                 for (int b : blocks)
-                    if (!g_qkv4_blocks.count(b)) bad += " b" + std::to_string(b) + "@" + d.kern;
+                    if (bool(g_qkv4_blocks.count(b)) != bool(q4.count(d.kern))) bad += " b" + std::to_string(b) + "@" + d.kern;
             }
-            if (!bad.empty()) throw std::runtime_error("int4 QKV pipeline on a layer without its int4 QKV tables:" + bad);
+            if (!bad.empty()) throw std::runtime_error("int4 QKV pipeline/table mismatch:" + bad);
             nr::logf("int4 QKV guard: %zu pipelines, %zu layers with tables, consistent", q4.size(), g_qkv4_blocks.size());
         }
     }

@@ -200,6 +200,14 @@ def main():
     if a.profile != 'generic':
         apply_profile(table, profile_changes(a.arch, a.profile))
     for entry in table['pipelines'].values():
+        # Stream the multi-head expansion without changing its quantization.
+        # Leave qualified Wide and experimental width overrides untouched.
+        if (a.arch == 'rdna3' and a.profile == 'z1-extreme-turbo' and not a.ultra_f16_widths
+                and not a.small_ultra_speed and not a.ultra_wide_speed and not a.legacy_int4):
+            if entry['source'] == 'fswin_t.comp' and any(f'NR_C={w}' in entry['defines'] for w in (64,128,256)):
+                entry['defines'].append('NR_MLP_STREAM=1')
+            if entry['source'] == 'vit_attn.comp':
+                entry['defines'].append('NR_BOUNDED_PROB=1')
         if a.small_ultra_speed == 'stream' and entry['source'] == 'fswin_t.comp':
             d = entry['defines']
             if 'NR_PERSIST=1' in d and ('NR_PERSIST_DS=1' in d or 'NR_PERSIST_UPS=1' in d):

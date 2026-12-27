@@ -74,3 +74,17 @@ f16vec2 nr_e4m3_round_pair(f16vec2 x) {
 // an f32 input is rounded once, straight onto the e4m3 grid.
 float16_t nr_quant_e4m3(float16_t v) { return nr_e4m3_round_pair(f16vec2(v)).x; }
 float16_t nr_quant_e4m3(float v)     { return float16_t(nr_e4m3_round(v)); }
+
+#if NR_BOUNDED_PROB
+// Only for already bounded values, such as unscaled attention probabilities.
+f16vec2 nr_e4m3_round_pair_bounded(f16vec2 c) {
+#if NR_QUANT_F16_ONLY
+    return c;
+#endif
+    const u16vec2 u = float16BitsToUint16(c);
+    const f16vec2 magic = uint16BitsToFloat16(max(u & u16vec2(0x7C00us), u16vec2(0x2400us)) + u16vec2(0x1E00us));
+    precise f16vec2 sum = c + magic;
+    precise f16vec2 r = sum - magic;
+    return r;
+}
+#endif

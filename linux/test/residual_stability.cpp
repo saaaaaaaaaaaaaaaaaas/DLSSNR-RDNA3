@@ -78,7 +78,7 @@ struct ResidualTest : Test {
 #ifndef RESIDUAL_BASELINE
             if(kind=="step"&&f==26) assert(std::abs(errors.back())<.02); // third real frame after a true lighting change
             std::vector<_Float16> stats(W*H*4);
-            ctx.download(history.statistics[history.current],stats.data(),stats.size()*2);
+            ctx.download(history.statistics[history.lighting_bank()],stats.data(),stats.size()*2);
             for(unsigned k=3;k<stats.size();k+=4) peak_instability=std::max(peak_instability,double(stats[k]));
 #endif
             printf("%s N=%u frame=%u full=%d log_gain=%g error_stops=%g\n",kind.c_str(),interval,f,full,gains.back(),errors.back());

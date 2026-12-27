@@ -34,9 +34,14 @@ void ensure_ditto(VkCommandBuffer cmd, uint32_t passes) {
         // The old prepare shader downsampled a decoded frame. Reject that ABI instead of silently using it here.
         const auto code = read_spirv(cfg.shaders + "/renodx_ditto_prepare.spv");
         bool phase_layout = false;
+        // Old packages wrote RGBA32F. Keep the image format compatible with
+        // their prepare module when only the plugin has been updated.
+        ditto_motion_format = VK_FORMAT_R32G32B32A32_SFLOAT;
         for (size_t i = 5; i < code.size();) {
             const uint32_t op = code[i] & 0xffffu, len = code[i] >> 16;
             if (!len || i + len > code.size()) break;
+            if (op == 25 && len >= 9 && code[i + 8] == 6) // OpTypeImage Rg32f
+                ditto_motion_format = VK_FORMAT_R32G32_SFLOAT;
             if (op == 72 && len == 5 && code[i + 2] == 9 && code[i + 3] == 35 && code[i + 4] == 64)
                 phase_layout = true; // push member 9: output jitter, at byte 64
             i += len;
@@ -87,12 +92,12 @@ void ensure_ditto(VkCommandBuffer cmd, uint32_t passes) {
     std::vector<VkImage> clear;
     if (!ditto_depth.handle) {
         ditto_depth = make_image(scaled ? NW : 1, scaled ? NH : 1, VK_FORMAT_R32_SFLOAT, rw);
-        ditto_motion = make_image(scaled ? NW : 1, scaled ? NH : 1, VK_FORMAT_R32G32B32A32_SFLOAT, rw);
+        ditto_motion = make_image(scaled ? NW : 1, scaled ? NH : 1, ditto_motion_format, rw);
         ditto_result = make_image(scaled ? W : 1, scaled ? H : 1, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
         ditto_change = make_image(1, 1, VK_FORMAT_R32_SFLOAT, rw);
         ditto_edit = make_image(scaled ? NW : 1, scaled ? NH : 1, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
         ditto_full_depth = make_image(W, H, VK_FORMAT_R32_SFLOAT, rw);
-        ditto_full_motion = make_image(W, H, VK_FORMAT_R32G32B32A32_SFLOAT, rw);
+        ditto_full_motion = make_image(W, H, ditto_motion_format, rw);
         clear.push_back(ditto_change.handle);
     }
     while (dittos.size() > passes) { retire_ditto_pass(dittos.back()); dittos.pop_back(); }

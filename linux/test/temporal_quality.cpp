@@ -293,7 +293,7 @@ struct QualityTest: Test {
         upload();
         for(int cycle=0;cycle<(test==1024?3:1);cycle++) {
             if(cycle) {upload();frame(hist,flags,0);}
-            ctx.upload(hist.residual[hist.current],edit.data(),edit.size()*2);
+            ctx.upload(hist.residual[hist.lighting_bank()],edit.data(),edit.size()*2);
             frame(hist,flags,1);
         }
         float expected=test==32?.04f*std::sin(.45f):test==256?.04f:test==512?.009f:0;

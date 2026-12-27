@@ -3120,7 +3120,6 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if (s.own_act) s.own_act->loaded = 0;   // (retarget zero-fills it)
         else if (s.arenas && s.arenas->act) s.arenas->act->loaded = 0;
     }
-    s.retarget(cmd);
     impl_->controls(effective);
     impl_->check_read();
     if (engine && temporal)
@@ -3195,6 +3194,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         }
         if(!state) state=std::make_unique<SeamlessHistory>();
         seamless=state.get();
+        seamless->idle_frames=0;
         const std::array<float,7> settings{float(c.style),c.local_tone,c.local_structure,c.skin_structure,
                                          float(c.automatic_mask),float(c.seed_fixed),c.history_strength};
         if(seamless->settings!=settings) seamless->have=false;
@@ -3219,7 +3219,17 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         seamless->cadence=cadence;
     } else if(temporal) {
         auto i=impl_->seamless.find(temporal->feature);
-        if(i!=impl_->seamless.end()) { i->second->have=false;i->second->cadence.phase=0; }
+        if(i!=impl_->seamless.end()) {
+            auto& state=*i->second;
+            state.have=false;
+            state.cadence.phase=0;
+            // Ignore transient bypasses. Retire only after sustained disable,
+            // keeping recorded work alive until its GPU completion tickets signal.
+            if(c.reuse_every<2 && ++state.idle_frames>=8) {
+                impl_->retired_temporal.push_back({std::move(i->second),impl_->gpu_uses});
+                impl_->seamless.erase(i);
+            }
+        }
         if(impl_->seamless_clock) impl_->seamless_clock->features.erase(temporal->feature);
     }
 #else
@@ -3249,6 +3259,8 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         impl_->reuse_since = 0;
     }
 #endif
+    // Temporal reconstruction does not touch the activation or weight arenas.
+    if (!NR_ARCH_RDNA3 || !reuse_skip) s.retarget(cmd);
     // The network frame after skipped ones has no usable history: its predecessor in the history image is
     // the last network frame, several frames of motion back.
     const bool reuse_after_skip = reuse_frame && !reuse_skip &&
@@ -3590,47 +3602,51 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if (fs && !engine)
             for (unsigned k = 0; k < kTemporalLevels; ++k) copy_general(t.luma[p][k], fs->estimator_luma[k]);
         if (fs) fs->estimated_previous = !engine;
-        // The estimator writes normalized backward motion, so the consumer's
-        // MVecScale pair is 1.0.
-        const bool have_depth = engine && engine->depth.image && !impl_->depth_unread && !impl_->motion_without_depth;
-        // [8..11]: where the frame's uv lands in the motion texture, uv * [8..9]
-        // + [10..11] - the region's share of the allocation and its base, when
-        // it is sampled in place; else 1 and 0 (the field covers the frame).
-        const uint32_t mtw = engine && engine->motion_texture_width ? engine->motion_texture_width
-                             : engine ? engine->motion_x + engine->motion.width : 1;
-        const uint32_t mth = engine && engine->motion_texture_height ? engine->motion_texture_height
-                             : engine ? engine->motion_y + engine->motion.height : 1;
-        // [0]: the gate - the post's closed at history strength 0 (a layer's Post history), the pre's (pre_params) with
-        // Controls::pre_history. A closed gate is what the original does without a history: the pre's history features
-        // hold this frame's colour, the post blends nothing in (its arithmetic then the production one).
-        const float post_strength = c.history_strength >= 0.f ? std::clamp(c.history_strength, 0.f, 1.f) : t.history_strength;
-        const float history_mode=bridge?2.f:1.f;
-        float params[12] = {gate && post_strength > 0.f ? history_mode : 0.0f,
-                                  engine ? engine->motion_scale_x : 1.0f,
-                                  engine ? engine->motion_scale_y : 1.0f,
-                                  post_strength * impl_->post_blend_scale,
-                                  float(t.history.w), float(t.history.h),
-                                  have_depth ? 1.0f : 0.0f,
-                                  have_depth && engine->depth_inverted ? 1.0f : 0.0f,
-                                  mv_direct ? float(engine->motion.width) / float(mtw) : 1.0f,
-                                  mv_direct ? float(engine->motion.height) / float(mth) : 1.0f,
-                                  mv_direct ? float(engine->motion_x) / float(mtw) : 0.0f,
-                                  mv_direct ? float(engine->motion_y) / float(mth) : 0.0f};
-        VkBufferMemoryBarrier b[2]{{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER}, {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER}};
-        for (int i = 0; i < 2; ++i) {
-            b[i].srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b[i].dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-            b[i].srcQueueFamilyIndex=b[i].dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-            b[i].buffer=i ? t.pre_params.handle : t.params.handle;b[i].size=VK_WHOLE_SIZE;
+        // Skip both parameter uploads on reconstruction-only frames unless a
+        // caller consumes the post-weight update independently of inference.
+        if (!NR_ARCH_RDNA3 || !reuse_skip || impl_->weight_hook) {
+            // The estimator writes normalized backward motion, so the consumer's
+            // MVecScale pair is 1.0.
+            const bool have_depth = engine && engine->depth.image && !impl_->depth_unread && !impl_->motion_without_depth;
+            // [8..11]: where the frame's uv lands in the motion texture, uv * [8..9]
+            // + [10..11] - the region's share of the allocation and its base, when
+            // it is sampled in place; else 1 and 0 (the field covers the frame).
+            const uint32_t mtw = engine && engine->motion_texture_width ? engine->motion_texture_width
+                                 : engine ? engine->motion_x + engine->motion.width : 1;
+            const uint32_t mth = engine && engine->motion_texture_height ? engine->motion_texture_height
+                                 : engine ? engine->motion_y + engine->motion.height : 1;
+            // [0]: the gate - the post's closed at history strength 0 (a layer's Post history), the pre's (pre_params) with
+            // Controls::pre_history. A closed gate is what the original does without a history: the pre's history features
+            // hold this frame's colour, the post blends nothing in (its arithmetic then the production one).
+            const float post_strength = c.history_strength >= 0.f ? std::clamp(c.history_strength, 0.f, 1.f) : t.history_strength;
+            const float history_mode=bridge?2.f:1.f;
+            float params[12] = {gate && post_strength > 0.f ? history_mode : 0.0f,
+                                      engine ? engine->motion_scale_x : 1.0f,
+                                      engine ? engine->motion_scale_y : 1.0f,
+                                      post_strength * impl_->post_blend_scale,
+                                      float(t.history.w), float(t.history.h),
+                                      have_depth ? 1.0f : 0.0f,
+                                      have_depth && engine->depth_inverted ? 1.0f : 0.0f,
+                                      mv_direct ? float(engine->motion.width) / float(mtw) : 1.0f,
+                                      mv_direct ? float(engine->motion.height) / float(mth) : 1.0f,
+                                      mv_direct ? float(engine->motion_x) / float(mtw) : 0.0f,
+                                      mv_direct ? float(engine->motion_y) / float(mth) : 0.0f};
+            VkBufferMemoryBarrier b[2]{{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER}, {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER}};
+            for (int i = 0; i < 2; ++i) {
+                b[i].srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b[i].dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+                b[i].srcQueueFamilyIndex=b[i].dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+                b[i].buffer=i ? t.pre_params.handle : t.params.handle;b[i].size=VK_WHOLE_SIZE;
+            }
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,2,b,0,nullptr);
+            vkCmdUpdateBuffer(cmd,t.params.handle,0,sizeof params,params);
+            const float post_gate = params[0];
+            params[0] = gate && c.pre_history ? history_mode : 0.0f;
+            vkCmdUpdateBuffer(cmd,t.pre_params.handle,0,sizeof params,params);
+            params[0] = post_gate;
+            for (int i = 0; i < 2; ++i) { b[i].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b[i].dstAccessMask=VK_ACCESS_SHADER_READ_BIT; }
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,2,b,0,nullptr);
+            if (impl_->weight_hook) impl_->weight_hook(cmd, t.params.handle, 3u * 4u, params[3]);
         }
-        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,2,b,0,nullptr);
-        vkCmdUpdateBuffer(cmd,t.params.handle,0,sizeof params,params);
-        const float post_gate = params[0];
-        params[0] = gate && c.pre_history ? history_mode : 0.0f;
-        vkCmdUpdateBuffer(cmd,t.pre_params.handle,0,sizeof params,params);
-        params[0] = post_gate;
-        for (int i = 0; i < 2; ++i) { b[i].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b[i].dstAccessMask=VK_ACCESS_SHADER_READ_BIT; }
-        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,2,b,0,nullptr);
-        if (impl_->weight_hook) impl_->weight_hook(cmd, t.params.handle, 3u * 4u, params[3]);
     }
     if (!temporal && !mask) {
         // No motion source: the seed is 0 unless Controls::noise_every_frame, then the DLL's counter.
@@ -3754,7 +3770,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if(fuse) {
             seamless_push.padding=seamless->links==0?1:2;
         }
-        if(!fuse) seamless->project(cmd,seamless_push);
+        if(!fuse) seamless->project(cmd,seamless_push,!reuse_skip);
         if(bridge && gate && !reuse_skip && (seamless->options&SeamlessHistory::fast)) {
             const unsigned k=seamless->current;
             auto& b=seamless->bindings[{k,t.hread,t.hwrite}];
@@ -3763,7 +3779,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             const auto& read=t.hist(t.hread);
             auto source=t.h16?s.surf0:read;
             source.sampler=read.sampler;
-            if(!fuse && !b.project.set) Impl::clone_kernel(seamless->transport[k][0],b.project,{{seamless->residual[k].view,source}});
+            if(!fuse && !b.project.set) Impl::clone_kernel(seamless->transport[k][0],b.project,{{seamless->residual[k&1u].view,source}});
             if(!b.pre.set) Impl::clone_kernel(impl_->pre_for(t.hread,t.hwrite),b.pre,{{read.view,projected}});
             if(!b.post.set) Impl::clone_kernel(impl_->post_for(t.hread,t.hwrite,t.h16),b.post,{{read.view,projected}});
             fast_sets=&b;

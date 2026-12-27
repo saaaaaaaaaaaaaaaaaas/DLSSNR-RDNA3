@@ -585,6 +585,7 @@ struct Stage::Impl {
     VkSampler ditto_sampler{};
     VkBuffer ditto_constants{};
     VkDeviceMemory ditto_constants_memory{};
+    VkFormat ditto_motion_format = VK_FORMAT_R32G32B32A32_SFLOAT;
     Image ditto_depth, ditto_motion, ditto_result, ditto_change;
     Image ditto_edit, ditto_full_depth, ditto_full_motion;
     Image ditto_uniform_proxy, ditto_uniform_neural;

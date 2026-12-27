@@ -59,6 +59,7 @@ layout(push_constant) uniform Push {
     layout(offset=56) float release_alpha;
 #ifdef NR_TEMPORAL_PAIR
     layout(offset=64) uint stability;
+    layout(offset=72) uint full_projection;
     layout(offset=80) uint samples;
     uint older_valid, flow_enabled, flow_divisor;
 #else
@@ -186,7 +187,11 @@ float input_change(ivec2 p,vec3 c) {
 }
 void empty_projection(ivec2 p) {
     imageStore(projected,p,vec4(0));imageStore(projected_tone,p,vec4(0));
-    imageStore(projected_target,p,vec4(0));imageStore(projected_statistics,p,vec4(0));
+#ifdef NR_TEMPORAL_PAIR
+    if(pc.full_projection==0u)
+#endif
+        imageStore(projected_target,p,vec4(0));
+    imageStore(projected_statistics,p,vec4(0));
 }
 #ifdef NR_TEMPORAL_PAIR
 #include "include/seamless/pair.glsl"
@@ -422,6 +427,10 @@ void main() {
         imageStore(fresh_gain,p,vec4(finite3(gain)?clamp(gain,vec3(-16),vec3(16)):vec3(0),finite3(fresh)?1:0));return;
     }
     if(pc.mode==3u) {
+#ifdef NR_TEMPORAL_PAIR
+        // The previous vectors remain live through mode 2 (motion validation).
+        if(all(lessThan(p,imageSize(next_motion)))) imageStore(next_motion,p,vec4(vector_at(p),0,0));
+#endif
         vec4 d=imageLoad(next_residual,p),t=imageLoad(next_tone,p);
         // Fine-detail trust does not modulate the low-frequency lighting field.
         vec3 outc=lit_color(src.rgb,t.rgb)+d.rgb*smoothstep(0.1,0.9,d.a);

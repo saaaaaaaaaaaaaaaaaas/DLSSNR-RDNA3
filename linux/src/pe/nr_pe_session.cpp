@@ -1408,6 +1408,7 @@ struct Session::Impl {
     // Controls::reuse_every was asked for once: from then on every runtime is built able to reuse the network's edit.
     // Never cleared, so the cache keeps one kind of runtime.
     bool reuse_want{}, build_reuse{};
+    uint32_t temporal_bytes_per_pixel{};
     std::shared_ptr<TemporalClock> real_temporal_clock=std::make_shared<TemporalClock>();
     std::chrono::steady_clock::time_point reuse_logged{};
     int call_net{-1};   // Session::set_call_network
@@ -1817,16 +1818,19 @@ double Session::Impl::guess_px(uint32_t w, uint32_t h) const {
 // (fits_in_memory). `on_this_gpu`: this network's own measurement on this GPU was used.
 uint64_t Session::Impl::need_for(int net, uint32_t w, uint32_t h, bool* on_this_gpu) const {
     if (on_this_gpu) *on_this_gpu = false;
+    const uint64_t history = uint64_t(w) * h * temporal_bytes_per_pixel;
     const char* e = std::getenv("NR_ARENA_REUSE");
-    if (e && *e && std::atoi(e) == 0) return table_need(net, w, h);
+    if (e && *e && std::atoi(e) == 0) return history + table_need(net, w, h);
     const bool known = net >= 0 && net < nr::kNetworkChoices && measured[net].valid;
-    if (!known) return uint64_t(double(table_need(net, w, h)) * table_scale);
+    if (!known) return history + uint64_t(double(table_need(net, w, h)) * table_scale);
     if (on_this_gpu) *on_this_gpu = true;
     const Measured& m = measured[net];
     const double px = guess_px(w, h);
     double act = m.act_per_px * px;
-    if (act_for(net)) act = 0;   // another network's arena is lent to it (loose: its size is not compared)
-    return uint64_t(m.weights + act + m.rest_per_px * px);
+    // The ledger includes both allocations. act_arena_bytes reports raw capacity.
+    if (auto loan = act_for(net))
+        if (double(act_arena_bytes(*loan)) * (NR_ARCH_RDNA3 ? 3.0 : 1.0) >= act) act = 0;
+    return history + uint64_t(m.weights + act + m.rest_per_px * px);
 }
 
 // A whole build adopted: what it took on this GPU becomes `net`'s estimate (need_for).
@@ -2388,6 +2392,13 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
     if (cache.size() > kMaxResident) trim_cache();
     if (!availability_checked) check_availability();
     net_want = wanted_network();
+#if NR_ARCH_RDNA3
+    // Lazy Temporal images are absent from the initial build ledger. Reserve
+    // the base image footprint at actual NR extent (before alignment).
+    temporal_bytes_per_pixel = controls.reuse_every < 2 ? 0u :
+        (controls.temporal.history_frames >= 2 ? 152u : (controls.temporal.optical_flow_lite ? 128u : 136u)) +
+        (controls.temporal.network_history && (!controls.temporal.network_history_fast || controls.temporal.history_frames < 2) ? 48u : 0u);
+#endif
     if (controls.reuse_every >= 2 && !reuse_want) {
         reuse_want = true;
         log(NR_ARCH_RDNA3 ? "[nr] Seamless N=%d enabled: preparing causal reconstruction resources" : "[nr] ReuseEvery %d asked for: networks are rebuilt able to reuse the network's edit (once)", controls.reuse_every);

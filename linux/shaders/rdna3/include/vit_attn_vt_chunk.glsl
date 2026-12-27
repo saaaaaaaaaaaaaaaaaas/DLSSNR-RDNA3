@@ -66,7 +66,11 @@
 #endif
                     pv[c >> 1] = pp;
                     // The e4m3 rounding of the probability; the denominator keeps `pp`.
+#if NR_BOUNDED_PROB && !NR_VQP
+                    const f16vec2 pq = nr_e4m3_round_pair_bounded(pp);
+#else
                     const f16vec2 pq = nr_quant_pair(pp);
+#endif
                     ph[c] = pq.x; ph[c+1] = pq.y;
                 }
                 // The PTX reduction, in lane. On gfx11 component `c` of a lane is key

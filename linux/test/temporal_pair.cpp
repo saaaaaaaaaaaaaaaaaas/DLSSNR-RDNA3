@@ -38,7 +38,7 @@ struct PairTest : Test {
         for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++) {
             unsigned i=4*(y*W+x);residual[i]=_Float16(.03f*std::sin(x*.6f)+.02f*std::cos(y*.45f));residual[i+3]=1;
         }
-        ctx.upload(h.residual[h.current],residual.data(),residual.size()*2);
+        ctx.upload(h.residual[h.lighting_bank()],residual.data(),residual.size()*2);
         upload(flat?0:1.6f,flat?0:-.4f,flat);p=push(h);
         ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);});
         ctx.download(h.projected,corrected.data(),corrected.size()*2);ctx.download(h.projected_tone,tone.data(),tone.size()*2);
@@ -142,10 +142,10 @@ struct PairTest : Test {
             ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);h.finish(c,p,true);});
         }
         std::vector<_Float16> r(W*H*4,0);
-        const unsigned old=(h.current+h.banks-1)%h.banks;
+        const unsigned old=h.lighting_bank()^1u;
         for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++){unsigned i=4*(y*W+x);r[i]=_Float16(float(x)*.001f);r[i+3]=1;}
         ctx.upload(h.residual[old],r.data(),r.size()*2);
-        std::fill(r.begin(),r.end(),_Float16(0));ctx.upload(h.residual[h.current],r.data(),r.size()*2);
+        std::fill(r.begin(),r.end(),_Float16(0));ctx.upload(h.residual[h.lighting_bank()],r.data(),r.size()*2);
         upload(0,-3,true);auto p=push(h);
         ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);});ctx.download(h.projected,r.data(),r.size()*2);
         for(unsigned y=8;y<H-8;y++)for(unsigned x=8;x<W-8;x++) {
@@ -153,7 +153,7 @@ struct PairTest : Test {
         }
         // With two trusted but different detail samples, blend within their range.
         for(unsigned i=3;i<r.size();i+=4) {r[i-3]=.04f;r[i]=1;}
-        ctx.upload(h.residual[h.current],r.data(),r.size()*2);p.options=16;
+        ctx.upload(h.residual[h.lighting_bank()],r.data(),r.size()*2);p.options=16;
         ctx.one_shot([&](VkCommandBuffer c){h.project(c,p);});ctx.download(h.projected,r.data(),r.size()*2);
         float mixed=float(r[4*(W*40+64)]);assert(mixed>.041f&&mixed<.06f);
         // A cut must invalidate both histories, even though their data remains.

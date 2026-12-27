@@ -42,7 +42,7 @@ def check_residual_shader(data, name):
         if op == 72 and n == 5 and words[i + 3] == 35:
             offsets.add(words[i + 4])
         i += n
-    if bindings != set(range(24)) or not {60, 68} <= offsets or 56 in offsets:
+    if bindings != set(range(24)) or not {56, 60, 64, 68} <= offsets:
         raise ValueError('residual lighting ABI mismatch: ' + name)
 
 
@@ -76,7 +76,7 @@ def check_temporal_extension(data, name, count, last_offset):
         i += n
     if bindings != set(range(count)) or last_offset not in offsets:
         raise ValueError('temporal pair/flow ABI mismatch: ' + name)
-    if count == 32 and (80 not in offsets or 76 in offsets or 56 in offsets):
+    if count in (32, 34) and (not {56, 64, 72, 80} <= offsets or 76 in offsets):
         raise ValueError('pair shader must be rejected by the original host: ' + name)
 
 
@@ -135,6 +135,8 @@ def main():
                 check_residual_shader(data, name)
             if name.endswith('/runtime/runtime_seamless_pair.spv'):
                 check_temporal_extension(data, name, 32, 100)
+            if name.endswith('/runtime/runtime_seamless_fused.spv'):
+                check_temporal_extension(data, name, 34, 100)
             if name.endswith('/runtime/runtime_flow_lite.spv'):
                 check_temporal_extension(data, name, 6, 44)
             if name.endswith('/renodx/renodx_il_mv.spv'):

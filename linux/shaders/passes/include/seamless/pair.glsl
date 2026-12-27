@@ -106,7 +106,6 @@ vec4 cached_background(ivec2 p,vec2 q,vec3 c,float z) {
     return vec4(sum.rgb/max(.001,sum.a),-smoothstep(.5,2.,sum.a));
 }
 void reproject(ivec2 p) {
-    if(all(lessThan(p,imageSize(next_motion)))) imageStore(next_motion,p,vec4(vector_at(p),0,0));
     if(pc.valid==0u) {empty_projection(p);return;}
     vec3 c=color_at(p);float d=depth_at(p);vec2 q=vec2(p)+vector_at(p);
     if(any(isnan(q))||any(isinf(q))||!inside(q)) {empty_projection(p);return;}
@@ -179,5 +178,6 @@ void reproject(ivec2 p) {
         }
     }
     imageStore(projected,p,latest.detail);imageStore(projected_tone,p,latest.tone);
-    imageStore(projected_target,p,latest.target);imageStore(projected_statistics,p,latest.stats);
+    if(pc.full_projection==0u) imageStore(projected_target,p,latest.target);
+    imageStore(projected_statistics,p,latest.stats);
 }
