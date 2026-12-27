@@ -64,6 +64,7 @@ float number(const std::string& v, float lo, float hi, float def) {
 
 void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::string& value) {
     if(key=="interval") t.interval=std::clamp(nr::parse_integer<int>(value,t.interval),2,4);
+    else if(key=="releasems") t.release_ms=std::clamp(nr::parse_integer<int>(value,t.release_ms),0,500);
     else if(key=="historyframes") t.history_frames=std::clamp(nr::parse_integer<int>(value,t.history_frames),1,2);
     else if(key=="opticalflowresolution") {
         const int r=nr::parse_integer<int>(value,t.optical_flow_resolution);
@@ -2060,6 +2061,8 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "DarkExposureGuard = %d\n"
         "; Fixed cadence. 0 off, 1 manual, 2 automatic XeSS MFG (OptiScaler NGX provider).\n"
         "FGMode = %d\n"
+        "; Release in ms to approach 90 percent of a stable NR color change. 0 keeps adaptive smoothing.\n"
+        "ReleaseMs = %d\n"
         "FGStabilityStrength = %.6f\n"
         "DetailContinuity = %d\n"
         "AdaptiveNRTransition = %d\n"
@@ -2084,7 +2087,7 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         int(t.motion_refinement),int(t.multi_scale),int(t.network_history),int(t.network_history_fast),int(t.fused_history),
         int(t.shadow_residual),
         int(t.noise_aware_history),
-        int(t.dark_exposure_guard),t.fg_mode,double(t.fg_strength),
+        int(t.dark_exposure_guard),t.fg_mode,t.release_ms,double(t.fg_strength),
         int(t.detail_continuity),int(t.adaptive_nr_transition),int(t.disocclusion_protection),int(t.temporal_prediction),
         int(t.native_history_filter),int(t.native_motion_sampling),int(t.force_depth_capture),int(t.native_depth_selection),
         t.history_frames,int(t.optical_flow_lite),t.optical_flow_resolution);

@@ -56,6 +56,7 @@ layout(push_constant) uniform Push {
     float scale_x, scale_y, depth_tolerance, color_tolerance;
     uint has_depth, reversed_z, fill, visualize;
     uint round_u8, age;
+    layout(offset=56) float release_alpha;
 #ifdef NR_TEMPORAL_PAIR
     layout(offset=80) uint samples;
     uint older_valid, flow_enabled, flow_divisor;
@@ -267,6 +268,14 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
     if(!full&&trusted&&enabled(PREDICT)) {
         if(pc.samples>=2u) filtered+=vec3(alpha*predict_gain(h,change,old.a,anchor.a));
         raw_l=h.x;
+    }
+    // Advance log RGB gain toward the latest full target on every real frame.
+    // Unreliable correspondences retain adaptive rejection. No time filter on
+    // detail, learned history or raw targets. Older hosts leave this word 0/1u.
+    if(pc.release_alpha>1e-6 && trusted) {
+        float trust=smoothstep(.25,.9,old.a)*(1.-smoothstep(.1,.5,change));
+        vec3 released=mix(old.rgb,anchor.rgb,pc.release_alpha);
+        filtered=mix(filtered,released,trust);
     }
     if(!finite3(filtered)) filtered=vec3(0);
     float tone_conf=full?detail_conf:old.a;

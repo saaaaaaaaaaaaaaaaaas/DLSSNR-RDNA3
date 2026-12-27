@@ -3730,6 +3730,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             uint32_t(game_depth && !impl_->depth_unread),uint32_t(engine && engine->depth_inverted),
             uint32_t(c.temporal.hole_fill),uint32_t(c.temporal.confidence),uint32_t(impl_->round_u8),reconstruction_phase};
         seamless_push.options=seamless->options;
+        seamless_push.release_alpha=seamless->release_step(c.temporal.release_ms, SeamlessHistory::Clock::now());
         if (!seamless->have && (c.temporal.force_depth_capture || c.temporal.native_depth_selection))
             nr::logf("[nr] Temporal depth available=%u selection=%u", seamless_push.has_depth,
                      unsigned(seamless_push.has_depth && (seamless->options & SeamlessHistory::native_depth)));
@@ -3737,7 +3738,6 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         const bool fuse=bridge && gate && (seamless->options&SeamlessHistory::fused) && (reuse_skip || t.h16);
         if(fuse) {
             seamless_push.padding=seamless->links==0?1:2;
-            seamless_push.reserved=uint32_t(!reuse_skip);
         }
         if(!fuse) seamless->project(cmd,seamless_push);
         if(bridge && gate && !reuse_skip && (seamless->options&SeamlessHistory::fast)) {
@@ -3755,7 +3755,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         }
         if(bridge && gate) seamless->project_network(cmd,seamless_push,!reuse_skip,t.hist(t.hread),fast_sets,s.surf0);
         else if(reuse_skip) seamless->anchored=false;
-        if(fuse) seamless->project(cmd,seamless_push);
+        if(fuse) seamless->project(cmd,seamless_push,!reuse_skip);
     }
 #else
     if (reuse_frame) {

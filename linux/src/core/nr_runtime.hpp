@@ -21,6 +21,7 @@ namespace nr {
 struct TemporalSettings {
     bool enabled = true;
     int interval = 2;
+    int release_ms = 0; // time to cover 90% of a stable log RGB gain change
     float depth = 0.05f;
     float color = 0.08f;
     bool hole_fill = true;

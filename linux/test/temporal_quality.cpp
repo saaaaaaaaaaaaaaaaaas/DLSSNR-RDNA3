@@ -23,15 +23,42 @@ struct QualityTest: Test {
         ctx.upload(depth,z.data(),z.size()*4);
         ctx.upload(answer,src.data(),src.size()*4);
     }
-    void frame(nr::SeamlessHistory& hist,unsigned flags,unsigned age,bool cut=false) {
+    void frame(nr::SeamlessHistory& hist,unsigned flags,unsigned age,bool cut=false,float release_alpha=0.f) {
         nr::SeamlessHistory::Push p{w,h,0,uint32_t(hist.have&&!cut),1,1,.05f,.08f,1,0,0,0,0,age};
-        p.options=flags;
+        p.options=flags; p.release_alpha=release_alpha;
         ctx.one_shot([&](VkCommandBuffer cmd){hist.project(cmd,p);hist.finish(cmd,p,age==0);});
         ctx.download(answer,output.data(),output.size()*4);
         for(unsigned k=0;k<output.size();k++) {
             assert(std::isfinite(output[k]));
             if(k%4==3||cut) assert(output[k]==src[k]);
         }
+    }
+    void release_test(const char* shaders,int histories,int fps,int n) {
+        nr::SeamlessHistory hist;
+        hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,0);
+        std::fill(mv.begin(),mv.end(),0); std::fill(z.begin(),z.end(),.7f);
+        std::fill(src.begin(),src.end(),.25f);
+        using Clock=nr::SeamlessHistory::Clock;
+        const auto start=Clock::time_point{}+std::chrono::seconds(1);
+        assert(hist.release_step(100,start)==0);
+        upload(); frame(hist,0,0);
+        auto target=src;
+        for(size_t i=0;i<target.size();i+=4) {target[i]=.5f;target[i+1]=.125f;}
+        float first=0;
+        for(int i=1;i<=fps/10;++i) {
+            const auto now=start+std::chrono::nanoseconds(1000000000LL*i/fps);
+            float a=hist.release_step(100,now);
+            upload();
+            if((i-1)%n==0) ctx.upload(answer,target.data(),target.size()*4);
+            frame(hist,0,(i-1)%n,false,a);
+            float progress=1-std::pow(.1f,10.f*i/fps);
+            if(i==1) first=output[0];
+            assert(std::abs(std::log2(output[0]*4)-progress)<.004f);
+            assert(std::abs(std::log2(output[1]*4)+progress)<.004f);
+            assert(std::abs(output[2]-.25f)<.001f);
+        }
+        printf("Release 100 ms histories=%d fps=%d N=%d red first=%g final=%g\n",histories,fps,n,first,output[0]);
+        upload(); frame(hist,0,0,true,.1f);
     }
     float measure(const char* shaders,unsigned test,unsigned flags,int histories) {
         nr::SeamlessHistory hist;
@@ -140,6 +167,8 @@ int main(int argc,char** argv) {
         return 0;
     }
     QualityTest t(97,65);
+    for(int histories:{1,2}) for(int fps:{30,60,120}) for(int n:{2,3,4})
+        t.release_test(argv[1],histories,fps,n);
     for(int histories:{1,2}) {
         float before=t.ramp(argv[1],histories,false),after=t.ramp(argv[1],histories,true);
         printf("Lighting ramp histories=%d MAE before=%g after=%g\n",histories,before,after);

@@ -1245,6 +1245,13 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
         static int interval=std::clamp(std::atoi(ini.get("Temporal","Interval","2").c_str()),2,4);
         ImGui::SliderInt(tr("Full NR interval"),&interval,2,4);
         if(ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","Interval",std::to_string(interval));
+        static int release_ms = 0;
+        static bool editing_release = false;
+        if (!editing_release) release_ms = std::clamp(std::atoi(ini.get("Temporal","ReleaseMs","0").c_str()),0,500);
+        ImGui::SliderInt(tr("Release"), &release_ms, 0, 500, "%d ms", ImGuiSliderFlags_AlwaysClamp);
+        editing_release = ImGui::IsItemActive();
+        if (ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","ReleaseMs",std::to_string(release_ms));
+        help("Time to reach 90% of a new NR color on a stable surface. 0 keeps adaptive smoothing. Longer times can delay lighting changes.");
         int histories=std::clamp(std::atoi(ini.get("Temporal","HistoryFrames","2").c_str()),1,2)-1;
         if(ImGui::Combo(tr("Previous histories"),&histories,"1 (original)\0" "2 (t-1 and t-2)\0"))
             ini.set("Temporal","HistoryFrames",std::to_string(histories+1));

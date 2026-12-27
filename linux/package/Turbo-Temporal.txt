@@ -44,3 +44,9 @@ TemporalPrediction extends consistent log-luminance trends on skipped frames.
 It can increase error when lighting fluctuates. Test separately.
 
 None of these settings changes Interval or invokes extra NR evaluations.
+
+Release (ReleaseMs under [Temporal], 0 to 500 ms) controls the time to
+cover 90% of a steady change in log RGB gain on a trusted surface. At 0
+(default) the original adaptive response applies. Start at 60 to 100 ms.
+Higher values can make lighting trail behind a moving camera. The slider
+uses real frame timing, independent of the number of generated frames.

@@ -5,6 +5,9 @@
 namespace nr::pe { void log(const char*,...) {} }
 int main() {
     nr::TemporalSettings t;
+    assert(t.release_ms == 0);
+    nr::pe::parse_temporal_key(t,"releasems","901"); assert(t.release_ms==500);
+    nr::pe::parse_temporal_key(t,"releasems","-1"); assert(t.release_ms==0);
     assert(!t.native_history_filter && !t.native_motion_sampling && !t.force_depth_capture && !t.native_depth_selection);
 #if NR_ARCH_RDNA3
     for (bool enabled : {false, true}) for (bool capture : {false, true}) {
@@ -29,6 +32,7 @@ int main() {
         t.shadow_residual=bool(mask&1024);
         t.noise_aware_history=bool(mask&2048);
         t.dark_exposure_guard=bool(mask&4096);
+        t.release_ms=mask%501;
         t.fg_mode=mask%3;t.fg_strength=0.75f;
         t.detail_continuity=bool(mask&1);
         t.adaptive_nr_transition=bool(mask&2);
@@ -41,6 +45,7 @@ int main() {
         t.native_depth_selection=bool(mask&512);
         FILE* f=std::fopen("temporal-roundtrip.ini","w");assert(f);nr::pe::write_temporal(f,t);std::fclose(f);
         nr::pe::PreprocessConfig parsed;assert(nr::pe::parse_preprocess_file("temporal-roundtrip.ini",parsed));
+        assert(parsed.temporal.release_ms==t.release_ms);
         assert(parsed.temporal.fg_mode==t.fg_mode&&parsed.temporal.fg_strength==t.fg_strength);
         assert(parsed.temporal.detail_continuity==t.detail_continuity);
         assert(parsed.temporal.adaptive_nr_transition==t.adaptive_nr_transition);

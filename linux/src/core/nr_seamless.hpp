@@ -6,6 +6,8 @@
 #include <map>
 #include <tuple>
 #include <cstring>
+#include <chrono>
+#include <cmath>
 
 namespace nr {
 // Each feature owns its causal history ring. No host-visible buffer, private queue or
@@ -57,18 +59,29 @@ struct SeamlessHistory {
     bool pair=false, flow_enabled=false;
     std::array<float,7> settings{};
     TemporalCadence cadence;
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point last_real{};
+    float release_step(int ms, Clock::time_point now) {
+        const auto previous = last_real;
+        last_real = now;
+        if (ms <= 0 || previous == Clock::time_point{}) return 0.f;
+        const double dt = std::chrono::duration<double, std::milli>(now - previous).count();
+        return float(-std::expm1(-2.302585092994046 * std::max(0.001, dt) / ms));
+    }
     struct Push {
         uint32_t width,height,mode,valid;
         float scale_x,scale_y,depth_tolerance,color_tolerance;
         uint32_t has_depth,reversed_z,fill,visualize,round_u8,age;
-        uint32_t reserved{},samples{},padding{},options{};
+        float release_alpha{};
+        uint32_t samples{},padding{},options{};
     };
     static_assert(sizeof(Push)==72&&offsetof(Push,samples)==60);
     struct PairPush {
         uint32_t width,height,mode,valid;
         float scale_x,scale_y,depth_tolerance,color_tolerance;
         uint32_t has_depth,reversed_z,fill,visualize,round_u8,age;
-        uint32_t reserved[6]{},samples{},older_valid{},flow_enabled{},flow_divisor{},padding{},options{};
+        float release_alpha{};
+        uint32_t reserved[5]{},samples{},older_valid{},flow_enabled{},flow_divisor{},padding{},options{};
     };
     struct FlowPush {
         uint32_t width,height,mode,valid,divisor;
@@ -245,14 +258,14 @@ struct SeamlessHistory {
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
         if(pair) {
-            PairPush pp{};std::memcpy(&pp,&p,56);pp.samples=p.samples;pp.options=p.options;pp.padding=p.padding;
+            PairPush pp{};std::memcpy(&pp,&p,60);pp.samples=p.samples;pp.options=p.options;pp.padding=p.padding;
             pp.older_valid=banks==3&&p.valid&&valid_frames>=2;pp.flow_enabled=flow_enabled;pp.flow_divisor=flow_divisor;
             vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pp),&pp);
         } else vkCmdPushConstants(cmd,k.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Push),&p);
         const uint32_t tile=p.mode==6?32:p.mode==5?16:8;
         vkCmdDispatch(cmd,(p.width+tile-1)/tile,(p.height+tile-1)/tile,1);barrier(cmd);
     }
-    void project(VkCommandBuffer cmd,Push p) {
+    void project(VkCommandBuffer cmd,Push p,bool full=false) {
         if(!ctx->pending.empty()) {
             vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,uint32_t(ctx->pending.size()),ctx->pending.data());
             ctx->pending.clear();
@@ -270,7 +283,7 @@ struct SeamlessHistory {
             }
         }
         if(p.options&refine) {p.mode=7;dispatch(cmd,reproject[current],p);}
-        p.samples=p.valid?history_samples:0;p.mode=0;dispatch(cmd,p.padding && p.reserved?combined[current]:reproject[current],p);
+        p.samples=p.valid?history_samples:0;p.mode=0;dispatch(cmd,p.padding && full?combined[current]:reproject[current],p);
     }
     // On a full frame the normal path copies the projection back to the
     // native read slot. Fast sets read the recycled guide directly. Stage
