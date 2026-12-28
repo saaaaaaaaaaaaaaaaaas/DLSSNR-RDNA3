@@ -20,7 +20,7 @@ def collect(gpu):
     counters = [int(vm[key]) if key in vm else None for key in ('pswpin', 'pswpout', 'pgmajfault')]
     for kind in ('memory', 'io', 'cpu'):
         lines = read('/proc/pressure/' + kind).splitlines()
-        counters.append(int(lines[0].split('total=')[-1]) if lines else 0)
+        counters.append(int(lines[0].split('total=')[-1]) if lines else None)
     current = [info[k] // 1024 if k in info else '' for k in ('MemAvailable', 'SwapFree')]
     for key in ('mem_info_vram_used', 'mem_info_gtt_used', 'gpu_busy_percent'):
         value = read(gpu / key).strip()

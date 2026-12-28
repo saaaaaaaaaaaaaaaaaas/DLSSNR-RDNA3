@@ -198,7 +198,9 @@ int main(int argc, char** argv) try {
         sf.after_upscale=after_start!=nullptr;sf.jitter_known=true;sf.render_width=gw;sf.render_height=gh;
         sf.temporal_reconstruction=reuse_every>=2&&!std::getenv("RUN_SEQUENCE_FAST_OLD_MOTION");
     }
+    bool mixed = false;
     auto record = [&](VkCommandBuffer cmd) {
+        mixed = false;
         if (fast_stage) {
             nr::EngineResult r{};sf.reset=frame.reset;
             fast_stage->record(cmd,sf,[&](uint32_t pass,const nr::ColourFrame& input,const nr::ColourFrame& output,bool reset) {
@@ -215,7 +217,8 @@ int main(int argc, char** argv) try {
                 auto result=runtime->record_engine(cmd,e,c);
                 if(motion.raw) runtime->set_style_grade(false);
                 r.frame.network_dispatches+=result.frame.network_dispatches;
-                r.frame.reused=result.frame.reused;
+                r.frame.reused |= result.frame.reused;
+                mixed = r.frame.reused && r.frame.network_dispatches != 0;
             });
             return r;
         }
@@ -298,7 +301,7 @@ int main(int argc, char** argv) try {
             vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queries,1);
         });
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
-        std::printf("%5d %8s %6s %6u %9.3f\n", i, result.frame.reused ? "yes" : "no", result.frame.reuse_gated ? "yes" : "no",
+        std::printf("%5d %8s %6s %6u %9.3f\n", i, mixed ? "mixed" : result.frame.reused ? "yes" : "no", result.frame.reuse_gated ? "yes" : "no",
                     result.frame.network_dispatches, ms);
         uint64_t times[2]{};
         NRVK_CHECK(vkGetQueryPoolResults(ctx.device,queries,0,2,sizeof(times),times,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT));
@@ -344,7 +347,8 @@ int main(int argc, char** argv) try {
     if (const char* loop = std::getenv("RUN_SEQUENCE_LOOP")) {
         const int loops = std::max(1, atoi(loop));
         double network_ms = 0, skip_ms = 0, total_ms = 0;
-        int network_count = 0, skip_count = 0;
+        int network_count = 0, skip_count = 0, mixed_count = 0;
+        double mixed_ms = 0;
         for (int l = 0; l < 2 * loops; ++l)
             for (int i = 0; i < frames; ++i) {
                 frame.reset = false;
@@ -354,8 +358,10 @@ int main(int argc, char** argv) try {
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
                 if (l < loops) continue;
                 total_ms += ms;
-                if (result.frame.reused) { skip_ms += ms; ++skip_count; } else { network_ms += ms; ++network_count; }
+                if (mixed) { mixed_ms += ms; ++mixed_count; }
+                else if (result.frame.reused) { skip_ms += ms; ++skip_count; } else { network_ms += ms; ++network_count; }
             }
+        if (mixed_count) std::printf("mixed frames %.3f ms (%d)\n",mixed_ms/mixed_count,mixed_count);
         std::printf("timed %d frames: network frames %.3f ms (%d), skipped frames %.3f ms (%d), average %.3f ms\n",
                     loops * frames, network_count ? network_ms / network_count : 0.0, network_count,
                     skip_count ? skip_ms / skip_count : 0.0, skip_count, total_ms / (loops * frames));
