@@ -42,10 +42,14 @@ vec2 bil(uint r, vec2 p) {   // bilinear at p (texel centres at +0.5), edges cla
     }
     return mix(mix(t[0], t[1], w.x), mix(t[2], t[3], w.x), w.y);
 }
+// Mode 2 writes the current vector and starts composition in registers.
+// age <= ring, so no iteration reads the slot being written.
+layout(constant_id=702) const uint fused_mode=2u;
 void main() {
     const uvec2 px = gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(px, pc.size))) return;
-    if (pc.mode == 0u) {
+    vec2 p = vec2(px) + 0.5, c = vec2(0.0);
+    if (pc.mode == 0u || pc.mode == fused_mode) {
         const uvec2 t = pc.mbase + min(uvec2((vec2(px) + 0.5) * vec2(pc.mgrid) / vec2(pc.size)), pc.mgrid - 1u);
         const vec4 d = vec4(texelFetch(Motion, ivec2(t), 0).xy * pc.mscale, 0.0, 0.0);
         switch (pc.cur) {
@@ -54,10 +58,10 @@ void main() {
             case 4u: imageStore(W4,ivec2(px),d); break; case 5u: imageStore(W5,ivec2(px),d); break;
             case 6u: imageStore(W6,ivec2(px),d); break; default: imageStore(W7,ivec2(px),d); break;
         }
-        return;
+        if(pc.mode==0u) return;
+        if(pc.age!=0u) { p+=d.xy; c+=d.xy; }
     }
-    vec2 p = vec2(px) + 0.5, c = vec2(0.0);
-    for (uint j = 0u; j < pc.age; ++j) {
+    for (uint j = pc.mode==fused_mode ? 1u : 0u; j < pc.age; ++j) {
         if (any(isnan(p)) || any(isinf(p)) || any(lessThan(p, vec2(0.0))) ||
             any(greaterThanEqual(p, vec2(pc.size)))) {
             c = vec2(uintBitsToFloat(0x7fc00000u));

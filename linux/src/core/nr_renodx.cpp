@@ -699,11 +699,12 @@ struct Stage::Impl {
     uint32_t il_cur = 0, il_frame = 0, il_ring_cur = 0, il_last[kIlSlots] = {}, il_slots = 0, il_bcur = 0;
     bool il_valid = false;
     bool il_temporal = false;
+    bool il_has_fresh_history = false, il_fused_motion = false;
     uint32_t il_lw = 0, il_lh = 0;   // (the logical NR size its state holds; another: carried - il_carry)
     uint64_t il_carried = 0, st_carried = 0;
     bool il_depth_const = false;   // (il_depth[il_dcur] holds the constant nearness of a frame without the game's depth)
     Stage::NetworkMotion network_motion;   // what Stage::network_motion() reports inside a Network call
-    void ensure_il(VkCommandBuffer cmd, uint32_t lnw, uint32_t lnh, uint32_t slots, uint32_t preset) {
+    void ensure_il(VkCommandBuffer cmd, uint32_t lnw, uint32_t lnh, uint32_t slots, uint32_t preset, bool fresh_history, bool ring) {
         const uint32_t nw = capNW, nh = capNH;   // (made at the capacity; the logical size below)
         if (preset == 1u) { if (!programs[kIl0].pipeline) load(programs[kIl0], "il0", 96, 0x3Bu); }
         else if (!programs[kIl].pipeline) load(programs[kIl], "il", 96, 0x7Bu);
@@ -717,18 +718,24 @@ struct Stage::Impl {
             il_trust = make_image(nw, nh, VK_FORMAT_R16_SFLOAT, rw);
             static const bool dbg2 = [] { const char* e = std::getenv("NR_IL_DEBUG"); return e && e[0] == '2'; }();
             il_tdbg = dbg2 ? make_image(nw, nh, VK_FORMAT_R16G16B16A16_SFLOAT, rw) : make_image(1, 1, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
-            il_comp = make_image(nw, nh, VK_FORMAT_R16G16_SFLOAT, rw | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-            il_hist = make_image(nw, nh, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
             uint32_t pw = nw, ph = nh;
             for (Image& i : il_dpyr) { pw = (pw + 1) / 2; ph = (ph + 1) / 2; i = make_image(pw, ph, VK_FORMAT_R32G32_SFLOAT, rw); }
             if (preset == 2u) for (Image& i : il_lf) i = make_image(2 * ((nw + 7) / 8), (nh + 7) / 8, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
             il_lf_valid = false;
             for (Image& i : il_depth) i = make_image(nw, nh, VK_FORMAT_R32_SFLOAT, rw);
         }
-        if (il_slots != slots) {
+        // Keep valid descriptors for inactive shader branches.
+        if (!il_hist.handle || il_has_fresh_history != fresh_history) {
+            retire(il_hist); retire(il_comp);
+            il_hist = make_image(fresh_history ? nw : 1, fresh_history ? nh : 1, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
+            il_comp = make_image(fresh_history ? 1 : nw, fresh_history ? 1 : nh, VK_FORMAT_R16G16_SFLOAT, rw | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+            il_has_fresh_history = fresh_history;
+            il_valid = false;
+        }
+        if (il_slots != slots || ring != bool(il_ring[0].handle)) {
             for (uint32_t i=0; i<kIlSlots; ++i) {
-                if (i<slots && !il_ring[i].handle) il_ring[i]=make_image(nw,nh,VK_FORMAT_R32G32_SFLOAT,rw);
-                else if (i>=slots && il_ring[i].handle) retire(il_ring[i]);
+                if (ring && i<slots && !il_ring[i].handle) il_ring[i]=make_image(nw,nh,VK_FORMAT_R32G32_SFLOAT,rw);
+                else if ((!ring || i>=slots) && il_ring[i].handle) retire(il_ring[i]);
             }
             il_ring_cur=0;
             for (auto& a : il_inc) for (uint32_t i = 0; i < kIlSlots; ++i) {
@@ -909,6 +916,18 @@ struct Stage::Impl {
         p.name = name;
         const auto code = read_spirv(cfg.shaders + "/renodx_" + name + ".spv");
         p.bindings = reflect(code);
+        // Older modules support modes 0 and 1 only. SpecId 702 marks
+        // the fused write/compose variant without changing its descriptors.
+        if (name == "il_mv") {
+            il_fused_motion = false;
+            for (size_t i=5; i<code.size();) {
+                const auto n=code[i]>>16;
+                if (!n || n>code.size()-i) break;
+                if ((code[i]&65535)==71 && n==4 && code[i+2]==1 && code[i+3]==702)
+                    il_fused_motion=true;
+                i+=n;
+            }
+        }
         if (name == "il_mv" && !p.bindings.count(17))
             throw std::runtime_error("Interleaved motion shader ABI mismatch: update runtime and shaders together");
         p.push_bytes = push_bytes;
@@ -1901,7 +1920,14 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
 #endif
                        fr.depth.image && fr.motion.image && fr.jitter_known &&
                        fr.render_width && fr.render_height;
-    if (!ditto) m.retire_ditto();
+    // At native size no reconstruction consumes guides. Keep Ditto's
+    // colour path intact even when guide preparation can be skipped.
+    const bool prepare_guides = ditto
+#if NR_ARCH_RDNA3
+        && (NW < W || NH < H || m.cfg.spatial.active || s.ditto_relight)
+#endif
+        ;
+    if (!prepare_guides) m.retire_ditto();
 #if NR_ARCH_RDNA3
     const bool relight_before = ditto && s.ditto_relight && s.ditto_before_nr;
     const bool relight_after = ditto && s.ditto_relight && !s.ditto_before_nr;
@@ -2270,7 +2296,7 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
     // onto that image with its own strengths; the next pass takes the result.
     const bool have_motion = fr.motion.image && fr.motion.width && fr.motion.height;
     look::Settings ls = look::snapshot(s, fr.after_upscale && have_motion);
-    if (ditto) m.prepare_ditto(cmd, fr_in, borrow, passes);
+    if (prepare_guides) m.prepare_ditto(cmd, fr_in, borrow, passes);
 #if NR_ARCH_RDNA3
     if (relight_before) {
         m.run_relight(cmd, fr_in, fr.reset || m.history_reset, m.hdr ? w0.view : m.original.view);
@@ -2518,7 +2544,6 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
             // Both presets share the original input/history path; preset2 stabilizes the displayed result.
             // Passes (fast) Interleaved: one slot a frame (every slot, in order, on a reset = legacy N), its input the
             // frame + the earlier slots' moved increments, the answer the frame + every increment.
-            m.ensure_il(cmd, NW, NH, il_n, il_preset);
             const bool stable = il_preset == 2u;
             auto il_program = stable ? Impl::kIl : Impl::kIl0;
             // each slot's network reads a history one frame old, made from last frame's increments (NR_IL_HIST=0, research:
@@ -2528,10 +2553,14 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
             // the previous displayed frame. Use the composed vectors to that
             // evaluation for both the slot history and the residual history.
             const bool il_fresh_history = il_fresh_history_default && !fr.temporal_reconstruction;
+            // NR_IL_VPREV (research): the vector test compares with last frame's vector at the source (il_mv's ring) - 1 only
+            // that (fails: a shaking camera changes its velocity every frame), 2 the better of it and this frame's
+            static const uint32_t il_vprev = [] { const char* e = std::getenv("NR_IL_VPREV"); return e && e[0] ? uint32_t(std::atoi(e)) : 0u; }();
             if (m.il_temporal != fr.temporal_reconstruction) {
                 m.il_valid = false;
                 m.il_temporal = fr.temporal_reconstruction;
             }
+            m.ensure_il(cmd, NW, NH, il_n, il_preset, il_fresh_history, !il_fresh_history || il_vprev);
             // The anti-ghost set (on; NR_IL_ANTIGHOST=0 turns it off, NR_IL_VTRUST / BOX / FILL / DEPTH=0 one part): moved
             // increments are not used where they belong to something else now - disocclusion by the vectors and by the
             // game's depth (FSR2/3), the picture they were made on gone from the neighbourhood (FSR2's history box) - and
@@ -2622,9 +2651,6 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
             // The vector test predicts the flow's change over the move (a camera turn's flow is not uniform): 2 (default) the
             // gradient here, at the source and their mean; 1 here only; NR_IL_VLIN=0 as before (rejects static walls in turns)
             static const uint32_t il_vlin = [] { const char* e = std::getenv("NR_IL_VLIN"); return e && e[0] ? uint32_t(std::atoi(e)) : 2u; }();
-            // NR_IL_VPREV (research): the vector test compares with last frame's vector at the source (il_mv's ring) - 1 only
-            // that (fails: a shaking camera changes its velocity every frame), 2 the better of it and this frame's
-            static const uint32_t il_vprev = [] { const char* e = std::getenv("NR_IL_VPREV"); return e && e[0] ? uint32_t(std::atoi(e)) : 0u; }();
             // Content coming in from outside the picture is filled from its neighbours (NR_IL_EDGE=0: left to this frame's slot)
             static const bool il_edge = il_switch("NR_IL_EDGE");
             // The fill takes from what lies at the hole's depth (a depth pyramid, joint bilateral; NR_IL_DFILL=0: from all around)
@@ -2676,7 +2702,7 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
                 if (stable) { v[46] = m.il_lf[m.il_lfcur ^ 1u].view; v[47] = m.il_lf[m.il_lfcur].view; }
                 v[29] = depth_view ? depth_view : m.il_trust.view;
                 v[30] = m.il_depth[m.il_dcur].view; v[31] = m.il_depth[m.il_dcur ^ 1u].view;
-                v[36] = m.il_ring[(m.il_ring_cur + il_n - 1u) % il_n].view;
+                v[36] = il_vprev ? m.il_ring[(m.il_ring_cur + il_n - 1u) % il_n].view : mv_view;
                 for (uint32_t i = 0; i < Impl::kIlSlots; ++i) {
                     v[4 + i] = m.il_inc[o][i < il_n ? i : 0].view;
                     v[12 + i] = m.il_inc[d][i < il_n ? i : 0].view;
@@ -2701,7 +2727,8 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
                 }
                 m.dispatch(cmd, Impl::kIlMv, set_of(Impl::kIlMv,v), &vp, sizeof vp, nx, ny);
             };
-            if (!il_fresh_history || il_vprev) vectors(0u, 0u);
+            const bool fused_motion = !il_fresh_history && m.il_fused_motion && !reset && m.il_valid;
+            if (!fused_motion && (!il_fresh_history || il_vprev)) vectors(0u, 0u);
             if (depth_view) { depth_layout(true); m.il_dcur ^= 1u; il(5u, 0u, false); m.il_depth_const = false; }
             else if (stable && !m.il_depth_const) {
                 il(5u, 0u, false); m.il_dcur ^= 1u; il(5u, 0u, false);
@@ -2726,7 +2753,7 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
                 m.il_valid = true; m.il_frame = 1;
             } else {
                 const uint32_t slot = m.il_frame % il_n, age = std::min(m.il_frame - m.il_last[slot], il_n);
-                if (!il_fresh_history) vectors(1u, age);
+                if (!il_fresh_history) vectors(fused_motion ? 2u : 1u, age);
                 il(3u, slot, true); il_moved = true;
                 il(0u, slot, true);
                 if (il_fill) {

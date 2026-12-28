@@ -44,6 +44,10 @@ int main(int argc,char** argv) try {
         p.mode=1;p.cur=slots-1;p.age=slots;
         c.one_shot(dispatch);
         std::vector<_Float16> output(W*H*2);c.download(comp,output.data(),output.size()*2);
+        p.mode=2;
+        c.one_shot(dispatch);
+        std::vector<_Float16> fused(output.size());c.download(comp,fused.data(),fused.size()*2);
+        assert(!std::memcmp(fused.data(),output.data(),output.size()*2));
         for(unsigned y=8;y<H-8;++y)for(unsigned x=8;x<W-16;++x) {
             float px=x+.5f,py=y+.5f;
             for(int f=int(slots)-1;f>=0;--f) {px+=.2f+float(f)*.07f+.002f*(px-.5f);py+=-.08f+float(f)*.015f;}
@@ -58,7 +62,7 @@ int main(int argc,char** argv) try {
     motion[bad]=std::numeric_limits<float>::quiet_NaN();motion[edge]=10.f;
     c.upload(mv,motion.data(),motion.size()*4);
     p.mode=0;p.cur=0;p.age=0;p.ring=8;c.one_shot(dispatch);
-    p.mode=1;p.age=2;c.one_shot(dispatch);
+    p.mode=2;p.age=2;c.one_shot(dispatch);
     std::vector<_Float16> bad_output(W*H*2);c.download(comp,bad_output.data(),bad_output.size()*2);
     assert(std::isnan(float(bad_output[bad]))&&std::isnan(float(bad_output[edge])));
     puts("Invalid and out-of-bounds trajectories: rejected");
