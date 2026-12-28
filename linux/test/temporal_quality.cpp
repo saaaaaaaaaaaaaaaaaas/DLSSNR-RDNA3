@@ -26,7 +26,7 @@ struct QualityTest: Test {
     void frame(nr::SeamlessHistory& hist,unsigned flags,unsigned age,bool cut=false,float release_alpha=0.f,bool fill=false,bool reverse=false) {
         nr::SeamlessHistory::Push p{w,h,0,uint32_t(hist.have&&!cut),1,1,.05f,.08f,1,0,0,0,0,age};
         p.reversed_z=reverse; p.fill=fill; p.options=flags; p.release_alpha=release_alpha;
-        ctx.one_shot([&](VkCommandBuffer cmd){hist.project(cmd,p);hist.finish(cmd,p,age==0);});
+        ctx.one_shot([&](VkCommandBuffer cmd){hist.project(cmd,p,age==0);hist.finish(cmd,p,age==0);});
         ctx.download(answer,output.data(),output.size()*4);
         for(unsigned k=0;k<output.size();k++) {
             assert(std::isfinite(output[k]));
@@ -350,7 +350,7 @@ struct QualityTest: Test {
             ctx.one_shot([&](VkCommandBuffer cmd){
                 vkCmdResetQueryPool(cmd,queries,0,2);
                 vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,queries,0);
-                hist.project(cmd,p);hist.finish(cmd,p,f%2==0);
+                hist.project(cmd,p,f%2==0);hist.finish(cmd,p,f%2==0);
                 vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queries,1);
             });
             uint64_t ticks[2];

@@ -70,7 +70,10 @@ struct SeamlessHistory {
         const auto previous = last_real;
         last_real = now;
         if (ms <= 0 || previous == Clock::time_point{}) return 0.f;
-        const double dt = std::chrono::duration<double, std::milli>(now - previous).count();
+        double dt = std::chrono::duration<double, std::milli>(now - previous).count();
+        // A stall is not a sequence of observed lighting changes. Resume
+        // with one nominal frame, keeping the actual delta at normal rates.
+        if (dt > 100.) dt = 1000. / 60.;
         return float(-std::expm1(-2.302585092994046 * std::max(0.001, dt) / ms));
     }
     struct Push {
@@ -100,28 +103,29 @@ struct SeamlessHistory {
                (!flow||flow_divisor==uint32_t(resolution<=25?4:resolution<=50?2:1));
     }
     static void check_extension(const std::filesystem::path& path,uint32_t binding,uint32_t offset) {
-        const auto code=nrvk::read_spirv(path.string());bool fields=false,push=false,compact=binding!=31 && binding!=33;
+        const auto code=nrvk::read_spirv(path.string());
+        bool fields=false;
+        uint32_t offsets=0;
         for(size_t i=5;i<code.size();) {
             const uint32_t n=code[i]>>16,op=code[i]&0xffffu;
             if(!n||i+n>code.size()) break;
             if(op==71&&n==4&&code[i+2]==33&&code[i+3]==binding) fields=true;
-            if(op==72&&n==5&&code[i+3]==35&&code[i+4]==72) compact=true;
-            if(op==72&&n==5&&code[i+3]==35&&code[i+4]==offset) push=true;
+            if(op==72&&n==5&&code[i+3]==35&&code[i+4]<128&&code[i+4]%4==0)
+                offsets|=1u<<(code[i+4]/4);
             i+=n;
         }
-        if(!fields||!push||!compact) throw std::runtime_error("Temporal pair/flow shader ABI mismatch: update the runtime and all runtime adapter folders together: "+path.string());
+        auto has=[&](unsigned byte){return (offsets & (1u<<(byte/4)))!=0;};
+        if(binding==23) {
+            if(!fields||!has(56)||!has(60)||!has(64)||!has(68))
+                throw std::runtime_error("Residual shader ABI mismatch: replace the runtime and every runtime_seamless.spv together");
+            return;
+        }
+        const bool pair_ok=has(56)&&has(64)&&has(72)&&has(80)&&has(100);
+        if(!fields||!has(offset)||((binding==31||binding==33)&&!pair_ok))
+            throw std::runtime_error("Temporal pair/flow shader ABI mismatch: update the runtime and all runtime adapter folders together: "+path.string());
     }
-
     static void check_shader(const std::filesystem::path& path) {
-        const auto code=nrvk::read_spirv(path.string());bool fields=false,samples=false;
-        for(size_t i=5;i<code.size();) {
-            const uint32_t n=code[i]>>16,op=code[i]&0xffffu;
-            if(!n||i+n>code.size()) break;
-            if(op==71&&n==4&&code[i+2]==33&&code[i+3]==23) fields=true;
-            if(op==72&&n==5&&code[i+3]==35&&code[i+4]==68) samples=true;
-            i+=n;
-        }
-        if(!fields||!samples) throw std::runtime_error("Residual shader ABI mismatch: replace the runtime and every runtime_seamless.spv together");
+        check_extension(path,23,68);
     }
     void create(nrvk::Context& c, const std::filesystem::path& shaders,
                 nrvk::Context::Image& shown, nrvk::Context::Image& answer,
@@ -282,7 +286,7 @@ struct SeamlessHistory {
         const uint32_t tile=p.mode==6?32:p.mode==5?16:8;
         vkCmdDispatch(cmd,(p.width+tile-1)/tile,(p.height+tile-1)/tile,1);barrier(cmd);
     }
-    void project(VkCommandBuffer cmd,Push p,bool full=false) {
+    void project(VkCommandBuffer cmd,Push p,bool full) {
         if(!ctx->pending.empty()) {
             vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,uint32_t(ctx->pending.size()),ctx->pending.data());
             ctx->pending.clear();
@@ -358,6 +362,7 @@ struct SeamlessHistory {
         rotation=(rotation+1)%rotations();current=rotation%banks;have=true;valid_frames=std::min(valid_frames+1,2u);
     }
     void release() {
+        last_real={}; idle_frames=0;
         if(!ctx) return;
         clear_bindings();
         for(auto& k:combined) if(k.device) k.destroy();

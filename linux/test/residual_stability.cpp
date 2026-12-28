@@ -55,7 +55,7 @@ struct ResidualTest : Test {
 #ifndef TEMPORAL_LEGACY_HOST
             p.age=f%interval;p.options=flags;
 #endif
-            ctx.one_shot([&](VkCommandBuffer cmd){history.project(cmd,p);history.finish(cmd,p,full);});
+            ctx.one_shot([&](VkCommandBuffer cmd){history.project(cmd,p,full);history.finish(cmd,p,full);});
             ctx.download(answer,actual.data(),actual.size()*4);
             const auto* bytes=reinterpret_cast<const unsigned char*>(actual.data());
             for(size_t i=0;i<actual.size()*4;i++) {output_hash^=bytes[i];output_hash*=1099511628211ull;}
