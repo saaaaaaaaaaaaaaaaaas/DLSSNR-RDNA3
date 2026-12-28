@@ -33,6 +33,8 @@ namespace nr { struct Preprocess; }
 
 namespace nr::dlssnr {
 
+bool temporal_enabled();
+
 // The six controls the NGX surface carries, in the order every caller passes them. Defaults are
 // nr::Controls's own, so a caller that reads nothing from the block still gets a sane model.
 struct Controls6 {

@@ -1612,6 +1612,16 @@ int evaluate_d3d12(ID3D12GraphicsCommandList* cmd, Feature* f, void* params, ID3
     return static_cast<int>(NVSDK_NGX_Result_Success);
 }
 
+bool temporal_enabled() {
+#if NR_ARCH_RDNA3
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto& t = ini_config().temporal;
+    return t.enabled && t.interval >= 2;
+#else
+    return false;
+#endif
+}
+
 void with_d3d12_session(const std::function<void(nr::pe::Session&)>& fn) {
     std::lock_guard<std::mutex> guard(g_lock);
     fn(recording_session(false));

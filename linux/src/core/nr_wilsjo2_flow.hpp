@@ -51,6 +51,15 @@ struct NetCall {
     // last frame, made from the slots' increments; 16-bit float RGBA at the model's extent, Access::kWrite); empty: its own
     Surf history;
     bool raw = false;   // (Interleaved with a Style / Intensity) the network plain: no Style grade (Intensity 1 in controls)
+    // Native ASI normalizes the supplied scale by the motion rect extent.
+    // il_mv already writes normalized vectors on the active model grid.
+    void use_slot_motion() {
+        if (!slot_motion) return;
+        motion = slot_motion;
+        motion_rect = motion_texture_rect = {0, 0, width, height};
+        mv_x = float(width);
+        mv_y = float(height);
+    }
     bool external_history = false;   // Interleaved owns the pass's history across frames (no internal ping-pong pair needed)
 };
 
@@ -323,7 +332,6 @@ inline bool il_ensure1(FlowIo& io, IlState1& l, uint32_t w, uint32_t h, uint32_t
         for (Surf& x : l.base) make(x, Fmt::kHalf, cw, ch);
         make(l.trust, Fmt::kR16F, cw, ch);
         make(l.tdbg, Fmt::kHalf, 1, 1);   // (the debug view's: not on a wilsjo2 layer)
-        make(l.hist, Fmt::kHalf, cw, ch);
         for (Surf& x : l.depth) make(x, Fmt::kR32F, cw, ch);
         if (preset == 2u) for (Surf& x : l.lf) make(x, Fmt::kHalf, 2 * ((cw + 7) / 8), (ch + 7) / 8);
         uint32_t pw = cw, ph = ch;
@@ -339,12 +347,19 @@ inline bool il_ensure1(FlowIo& io, IlState1& l, uint32_t w, uint32_t h, uint32_t
         for (uint32_t k = 0; k < 6; ++k) { pw = (pw + 1) / 2; ph = (ph + 1) / 2; io.retire(l.pyr[k]); make(l.pyr[k], Fmt::kHalf, pw * n, ph); }
         l.pyr_n = n;
     }
-    // Pixel-space motion cannot be reused across grid or slot-count changes.
-    for (Surf& x : l.ring) io.retire(x);
-    io.retire(l.composed);
+    // Keep capacity across DRS. The grid change invalidates the contents
+    // (carry is false for composed motion), not the allocations.
     if (compose) {
-        for (uint32_t i=0;i<n;++i) make(l.ring[i],Fmt::kRG32F,w,h);
-        make(l.composed,Fmt::kRG16F,w,h);
+        io.retire(l.hist);
+        if (!l.composed) make(l.composed, Fmt::kRG16F, cw, ch);
+    } else {
+        io.retire(l.composed);
+        if (!l.hist) make(l.hist, Fmt::kHalf, cw, ch);
+    }
+    for (uint32_t i = 0; i < 8; ++i) {
+        if (compose && i < n) {
+            if (!l.ring[i]) make(l.ring[i], Fmt::kRG32F, cw, ch);
+        } else io.retire(l.ring[i]);
     }
     if (!ok) { il_release1(io, l); return false; }
     l.w = w; l.h = h; l.cw = cw; l.ch = ch; l.n = n; l.preset = preset;
@@ -352,7 +367,10 @@ inline bool il_ensure1(FlowIo& io, IlState1& l, uint32_t w, uint32_t h, uint32_t
     if (io.sized()) {   // (their pictures this size's)
         for (Surf& x : l.base) io.resize(x, w, h);
         io.resize(l.trust, w, h);
-        io.resize(l.hist, w, h);
+        if (compose) {
+            io.resize(l.composed, w, h);
+            for (uint32_t i = 0; i < n; ++i) io.resize(l.ring[i], w, h);
+        } else io.resize(l.hist, w, h);
         for (Surf& x : l.depth) io.resize(x, w, h);
         for (Surf& x : l.lf) io.resize(x, 2 * ((w + 7) / 8), (h + 7) / 8);
         uint32_t pw = w, ph = h;
@@ -504,14 +522,14 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
         if (mode == 0u) L.cur ^= 1u;
         const uint32_t d = L.cur, od = d ^ 1u;
         ip.mode = mode; ip.slot = slot;
-        ip.flags = (stable && (mode == 6u || mode == 1u) && L.lf_valid ? 16u : 0u) | (stable && depth ? 131072u : 0u) | (move ? 1u : 0u) | (mode == 0u && move ? 2u : 0u) | 268435456u | (move ? 8u : 0u) | (moved ? 64u : 0u) |
+        ip.flags = (stable && (mode == 6u || mode == 1u) && L.lf_valid ? 16u : 0u) | (stable && depth ? 131072u : 0u) | (move ? 1u : 0u) | (mode == 0u && move && L.hist ? 2u : 0u) | 268435456u | (move ? 8u : 0u) | (moved ? 64u : 0u) |
                    (mode == 0u && move ? 536870912u : 0u) | (mode == 0u && move && depth ? 1073741824u : 0u) |
                    (move ? 128u : 0u) | (depth && move ? 256u : 0u) | (depth && move && s.fast_interleaved_depth_disocclusion ? 512u : 0u) | (tmpl.depth_inverted ? 1024u : 0u) |
                    (graded ? 2048u : 0u) | (mode == 1u && moved ? 65536u : 0u) | (move ? 524288u | 1048576u : 0u) |
                    (move ? 33554432u : 0u) | (mode == 4u && depth ? 67108864u : 0u) |
                    (mode == 1u && moved && dbg ? 262144u : 0u) | (mode == 1u && moved && dbg == 3 ? 4194304u : 0u);
         std::vector<Use> u{{0, o.f_in, true}, {1, o.f_out, true}, {2, L.base[L.bcur], true}, {3, f.motion, false},
-                           {20, L.hist, true}, {21, L.base[L.bcur ^ 1u], false}, {22, L.trust, true},
+                           {20, L.hist ? L.hist : L.tdbg, true}, {21, L.base[L.bcur ^ 1u], false}, {22, L.trust, true},
                            {29, depth ? f.depth : L.depth[L.dcur ^ 1u], false}, {30, L.depth[L.dcur], true},
                            {31, L.depth[L.dcur ^ 1u], false}, {36, L.depth[L.dcur ^ 1u], false}, {43, L.tdbg, true}};
         for (uint32_t i = 0; i < 8; ++i) {
@@ -541,11 +559,15 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
         const Surf input = L.base[L.bcur];   // the slot's input, where steps 0 / 4 put it (the proxy kept)
         io.use(input, Access::kRead);
         io.use(o.f_out, Access::kWrite);
+        history = history && L.hist;
         if (history) io.use(L.hist, Access::kWrite);
         NetCall c = tmpl;
         c.pass = k;
         c.interleaved_slots = n;
-        if (!reset && L.composed) c.slot_motion=L.composed;
+        if (!reset && L.composed) {
+            io.use(L.composed, Access::kRead);
+            c.slot_motion = L.composed;
+        }
         c.input = input;
         c.output = o.f_out;
         c.reset = reset;
@@ -554,7 +576,7 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
         c.raw = graded;
         c.last = true;
         c.history = history ? L.hist : Surf{};
-        c.external_history = true;
+        c.external_history = !L.composed;
         return io.network(c) == 0;
     };
     if (depth) { L.dcur ^= 1u; if (!il(5u, 0u, false)) return false; L.depth_const = false; }

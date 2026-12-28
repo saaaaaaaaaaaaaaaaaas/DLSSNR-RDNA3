@@ -62,10 +62,11 @@ std::vector<uint32_t> read_spirv(const std::string& path) {
     std::ifstream f(nr::u8::path(path), std::ios::binary | std::ios::ate);
     if (!f) throw std::runtime_error("wilsjo2 stage: cannot open " + path);
     const std::streamoff n = f.tellg();
+    if (n < 20 || n % 4) throw std::runtime_error("wilsjo2 stage: invalid SPIR-V size: " + path);
     std::vector<uint32_t> code(size_t(n) / 4);
     f.seekg(0);
     f.read(reinterpret_cast<char*>(code.data()), n);
-    if (code.empty() || code[0] != 0x07230203u) throw std::runtime_error("wilsjo2 stage: not SPIR-V: " + path);
+    if (!f || code[0] != 0x07230203u) throw std::runtime_error("wilsjo2 stage: not SPIR-V: " + path);
     return code;
 }
 
@@ -76,7 +77,7 @@ std::vector<std::pair<uint32_t, VkDescriptorType>> reflect_images(const std::vec
     std::vector<std::pair<uint32_t, uint32_t>> variables;   // (pointer type, id)
     for (size_t i = 5; i < code.size();) {
         const uint32_t op = code[i] & 0xffffu, len = code[i] >> 16;
-        if (len == 0) break;
+        if (!len || len > code.size() - i) throw std::runtime_error("wilsjo2 stage: malformed SPIR-V");
         const uint32_t* w = &code[i];
         if (op == 71 && len >= 4 && w[2] == 33) binding_of[w[1]] = w[3];               // OpDecorate Binding
         else if (op == 32 && len >= 4) pointee[w[1]] = w[3];                            // OpTypePointer
@@ -96,6 +97,21 @@ std::vector<std::pair<uint32_t, VkDescriptorType>> reflect_images(const std::vec
         out[b->second] = s->second == 1 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     }
     return {out.begin(), out.end()};
+}
+
+// Called after reflect_images has checked instruction lengths. Old il_mv
+// modules interpret mode 2 as compose-only, leaving the current slot stale.
+bool fused_motion_abi(const std::vector<uint32_t>& code) {
+    uint32_t id = 0;
+    bool fused = false, ring = false;
+    for (size_t i = 5; i < code.size(); i += code[i] >> 16) {
+        const auto* w = &code[i];
+        const uint32_t op = w[0] & 0xffffu, len = w[0] >> 16;
+        if (op == 71 && len == 4 && w[2] == 1 && w[3] == 702) id = w[1]; // SpecId
+        if (op == 50 && len == 4 && id && w[2] == id && w[3] == 2) fused = true;
+        if (op == 72 && len == 5 && w[2] == 7 && w[3] == 35 && w[4] == 44) ring = true;
+    }
+    return fused && ring;
 }
 
 }  // namespace
@@ -654,6 +670,16 @@ struct Stage::Impl {
                       VkPipeline* step_pipes = nullptr) {
         const auto code = read_spirv(path);
         p.bindings = reflect_images(code);
+        if (&p == &il[8]) {
+            if (p.bindings.size() != 18 || !fused_motion_abi(code))
+                throw std::runtime_error("incompatible Interleaved motion shader: " + path);
+            for (uint32_t b = 0; b < 18; ++b) {
+                const bool storage = (b >= 4 && b <= 7) || b >= 13;
+                if (p.bindings[b].first != b || p.bindings[b].second !=
+                    (storage ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE))
+                    throw std::runtime_error("invalid Interleaved motion binding: " + path);
+            }
+        }
         p.push_bytes = push_bytes;
         std::vector<VkDescriptorSetLayoutBinding> lb;
         for (const auto& [b, type] : p.bindings) lb.push_back({b, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
@@ -896,7 +922,11 @@ Stage::Stage(const HostDevice& host, const std::string& shaders) : impl_(std::ma
         m.load_program(m.il[6], shaders + "/wilsjo2_il_carry32f.spv", 48);
         m.load_program(m.il[7], shaders + "/wilsjo2_il_carryr32f.spv", 48);
         const auto vectors = shaders + "/wilsjo2_il_mv.spv";
-        if (std::ifstream(nr::u8::path(vectors),std::ios::binary)) m.load_program(m.il[8], vectors, 48);
+        try {
+            m.load_program(m.il[8], vectors, 48);
+        } catch (const std::exception& e) {
+            optional_missing(1u << 11, "Interleaved motion", e, "using one-frame history and motion");
+        }
         m.il_dir = shaders;
         m.il_loaded = m.fast_loaded;
         if (!m.il_loaded) m.il_clear();
@@ -1056,7 +1086,7 @@ void Stage::record_il(VkCommandBuffer cmd, uint32_t program, uint32_t step, cons
                       const void* push, uint32_t bytes, uint32_t gx, uint32_t gy) {
     Impl& m = *impl_;
     if (!m.il_loaded || program >= m.il.size()) throw std::runtime_error("wilsjo2 stage: no Interleaved program");
-    if (program >= 3u && !m.il[program].pipeline) {   // (Style Grade Acceleration's, made at its first use)
+    if ((program == 3u || program == 4u) && !m.il[program].pipeline) {   // (Style Grade Acceleration's, made at its first use)
         try {
             if (program == 3u) m.load_program(m.il[3], m.il_dir + "/wilsjo2_il_ga.spv", 96, 0x7Bu, m.il_ga_steps.data());
             else m.load_program(m.il[4], m.il_dir + "/wilsjo2_il0_ga.spv", 96, 0x3Bu, m.il0_ga_steps.data());
@@ -1066,6 +1096,7 @@ void Stage::record_il(VkCommandBuffer cmd, uint32_t program, uint32_t step, cons
         }
     }
     const Impl::FastProgram& pr = m.il[program];
+    if (!pr.pipeline) throw std::runtime_error("wilsjo2 stage: missing Interleaved pipeline");
     Impl::Slot& s = m.slot();
     if (!s.il_pool) {   // a recording's Interleaved work: up to 8 sets (il binds 21 sampled and 18 storage images)
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 8 * 28}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 8 * 20}};

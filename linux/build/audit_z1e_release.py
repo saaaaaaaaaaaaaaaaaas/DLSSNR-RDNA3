@@ -49,16 +49,21 @@ def check_residual_shader(data, name):
 def check_interleaved_motion_shader(data, name):
     words = struct.unpack('<' + 'I' * (len(data) // 4), data)
     bindings, ring, i = set(), False, 5
+    fused_id, fused = None, False
     while i < len(words):
         n, op = words[i] >> 16, words[i] & 0xffff
         if not n or i+n > len(words):
             raise ValueError('malformed Interleaved motion shader: ' + name)
         if op == 71 and n == 4 and words[i+2] == 33:
             bindings.add(words[i+3])
-        if op == 72 and n == 5 and words[i+3] == 35 and words[i+4] == 44:
+        if op == 71 and n == 4 and words[i+2:i+4] == (1, 702):
+            fused_id = words[i+1]
+        if op == 50 and n == 4 and words[i+2] == fused_id and words[i+3] == 2:
+            fused = True
+        if op == 72 and n == 5 and words[i+2:i+5] == (7, 35, 44):
             ring = True
         i += n
-    if bindings != set(range(18)) or not ring:
+    if bindings != set(range(18)) or not ring or not fused:
         raise ValueError('Interleaved motion ABI mismatch: ' + name)
 
 
@@ -139,7 +144,7 @@ def main():
                 check_temporal_extension(data, name, 34, 100)
             if name.endswith('/runtime/runtime_flow_lite.spv'):
                 check_temporal_extension(data, name, 6, 44)
-            if name.endswith('/renodx/renodx_il_mv.spv'):
+            if name.endswith(('/renodx/renodx_il_mv.spv', '/wilsjo2/wilsjo2_il_mv.spv')):
                 check_interleaved_motion_shader(data, name)
             if name.endswith('/renodx/renodx_ditto_residual.spv'):
                 check_neural_reconstruction_shader(data, name)
@@ -176,6 +181,8 @@ def main():
     if neural_shader not in hashes:
         raise ValueError('missing neural reconstruction shader')
     peripheral_shaders = {
+        'dlssnr-amd/shaders/wilsjo2/wilsjo2_il_mv.spv',
+        'dlssnr-amd/shaders/renodx/renodx_il_mv.spv',
         'dlssnr-amd/shaders/renodx/renodx_ditto_unwarp.spv',
         'dlssnr-amd/shaders/renodx/renodx_fov_guides.spv',
         'dlssnr-amd/shaders/renodx/renodx_legacy_encode_fov.spv',

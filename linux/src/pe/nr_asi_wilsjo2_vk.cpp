@@ -321,6 +321,9 @@ public:
     }
     bool has(w2::Mode mode) const override { return g_stage && g_stage->has(mode); }
     bool has_fast() const override { return !g_stage || g_stage->has_fast(); }
+    bool compose_slot_motion() const override {
+        return g_stage && g_stage->has_il_motion() && nr::dlssnr::temporal_enabled();
+    }
     bool has_il() const override { return !g_stage || g_stage->has_il(); }
     bool stage_made() const override { return g_stage != nullptr; }
     bool style_graded() const override {
@@ -351,7 +354,9 @@ public:
             if (o_.models[k]) nr::dlssnr::release_vk(o_.models[k]);
         o_.models.resize(std::min(from, o_.models.size()));
     }
-    int network(const w2::NetCall& c) override {
+    int network(const w2::NetCall& call) override {
+        auto c = call;
+        c.use_slot_motion();
         namespace route = nr::pe::renodx_route;
         route::begin_run(rf_);
         const auto rect = [](const w2::Rect& r) { nr::dlssnr::Rect o; o.x = r.x; o.y = r.y; o.width = r.width; o.height = r.height; return o; };
