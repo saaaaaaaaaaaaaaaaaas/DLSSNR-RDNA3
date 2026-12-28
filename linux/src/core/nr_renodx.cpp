@@ -750,6 +750,9 @@ struct Stage::Impl {
             il_slots = slots; il_valid = false;
         }
         if (il_lw != lnw || il_lh != lnh) {
+            // Ring vectors are in old-grid pixels. Re-seed all slots together
+            // so neither composition nor vprev can consume a stale slice.
+            if (ring) { il_valid=false; il_ring_cur=0; }
             if (il_valid && il_lw && il_lh) {   // (a dynamic resolution) last frame's state resampled into this frame's size
                 const uint32_t ow = il_lw, oh = il_lh;
                 init_fresh(cmd);

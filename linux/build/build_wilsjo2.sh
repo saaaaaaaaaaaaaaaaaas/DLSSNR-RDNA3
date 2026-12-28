@@ -24,7 +24,7 @@ par compile_shader "$glslang" -V --target-env vulkan1.3 -I"$src" -Ilinux/shaders
 par compile_shader "$glslang" -V --target-env vulkan1.3 -I"$src" -Ilinux/shaders/passes/include "$src/wilsjo2_classic.comp" -o "$out/wilsjo2_classic.spv"
 # Passes (fast): the RenoDX-style stage's programs (linux/shaders/renodx-fast, the same sources as renodx_st_*.spv and
 # renodx_il*.spv: Interleaved's too), and the network's input in 16-bit float for them
-for k in st_fb_in st_prep st_box st_apply il il0 il_pp; do
+for k in st_fb_in st_prep st_box st_apply il il0 il_pp il_mv; do
     par compile_shader "$glslang" -V --target-env vulkan1.3 -Ilinux/shaders/renodx-fast linux/shaders/renodx-fast/$k.comp -o "$out/wilsjo2_$k.spv"
 done
 # Interleaved with the Style grade in closed form ([Network] Style Grade Acceleration)

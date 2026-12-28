@@ -553,6 +553,7 @@ public:
     // il (`step`: its pipeline specialised for that step, as the RenoDX-style stage's; no other program). Records one
     // dispatch with a barrier after it; throws as record() does.
     bool has_il() const;
+    bool has_il_motion() const;
     // Whether programs 3 / 4 (il / il0 with the Style grade in closed form, [Network] Style Grade Acceleration) may be
     // asked for: false once making them failed (then the flow keeps 0 / 2).
     bool has_il_ga() const;

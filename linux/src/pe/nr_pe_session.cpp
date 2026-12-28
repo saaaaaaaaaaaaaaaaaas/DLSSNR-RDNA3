@@ -5575,6 +5575,9 @@ public:
     }
     bool has(nr::wilsjo2::Mode mode) const override { return s_.w2_stage && s_.w2_stage->has(mode); }
     bool has_fast() const override { return !s_.w2_stage || s_.w2_stage->has_fast(); }
+    bool compose_slot_motion() const override {
+        return net_.reuse_every>=2 && s_.w2_stage && s_.w2_stage->has_il_motion();
+    }
     bool has_il() const override { return !s_.w2_stage || s_.w2_stage->has_il(); }
     bool style_graded() const override { return s_.net_switch.file().style_grade; }
     bool style_grade_accelerated() const override {
@@ -5616,6 +5619,13 @@ public:
             const uint32_t mh = c.motion_rect.height ? c.motion_rect.height : e.motion_texture_height;
             e.motion_scale_x = mw ? c.mv_x / float(mw) : c.mv_x;
             e.motion_scale_y = mh ? c.mv_y / float(mh) : c.mv_y;
+        }
+        if (c.slot_motion) {
+            e.motion=frame_of(c.slot_motion);
+            e.motion_x=e.motion_y=0;
+            e.motion_texture_width=e.motion.width;
+            e.motion_texture_height=e.motion.height;
+            e.motion_scale_x=e.motion_scale_y=1.f;
         }
         Controls k = net_;
         k.intensity = c.controls.intensity;

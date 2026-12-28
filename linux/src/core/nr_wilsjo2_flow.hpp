@@ -36,6 +36,7 @@ struct Rect { uint32_t x = 0, y = 0, width = 0, height = 0; };
 // One network pass: its input and answer (the route's surfaces), the guides, the model's extent and controls.
 struct NetCall {
     uint32_t interleaved_slots = 0;
+    Surf slot_motion;
     uint32_t pass = 0;
     Surf input, output, depth, motion;
     uint32_t width = 0, height = 0;
@@ -97,6 +98,7 @@ public:
     // Whether Passes (fast)'s programs are there (true before the stage was made: they ship with it).
     virtual bool has_fast() const = 0;
     // Whether Passes (fast) Interleaved's are (as has_fast) and the route takes NetCall::history.
+    virtual bool compose_slot_motion() const { return false; }
     virtual bool has_il() const { return false; }
     // Whether the route's stage exists yet (the .asi routes make it at their first recording): before that, has() is
     // false for every program - not a missing program.
@@ -162,6 +164,7 @@ static_assert(sizeof(IlPush) == 96, "il.comp's push block");
 // Interleaved preset 1 (FastInterleavedPreset = 1): 0.0.8.4's method - its surfaces (the fill's pyramid and
 // its depth pyramid in place of the stand-ins' maps), il_pp.comp's push block; its code below as it was
 struct IlState1 {
+    Surf ring[8], composed;
     Surf base[2], trust, tdbg, hist, inc[2][8], pyr[6], dpyr[6], depth[2], lf[2];
     uint32_t w = 0, h = 0, n = 0, cur = 0, bcur = 0, dcur = 0, frame = 0, last[8] = {};
     uint32_t cw = 0, ch = 0;   // (a dynamic resolution) the size its surfaces were made at (w x h their pictures)
@@ -247,6 +250,8 @@ inline nr::fast::Settings fast_settings(const Settings& s) {   // (nr_fast_passe
 
 inline void il_release1(FlowIo& io, IlState1& l) {
     for (Surf* x : {&l.base[0], &l.base[1], &l.trust, &l.tdbg, &l.hist, &l.depth[0], &l.depth[1]}) io.retire(*x);
+    for (Surf& x : l.ring) io.retire(x);
+    io.retire(l.composed);
     for (auto& a : l.inc) for (Surf& x : a) io.retire(x);
     for (Surf& x : l.pyr) io.retire(x);
     for (Surf& x : l.dpyr) io.retire(x);
@@ -304,10 +309,11 @@ inline bool il_carry1(FlowIo& io, IlState1& l, uint32_t ow, uint32_t oh) {
 inline bool il_ensure1(FlowIo& io, IlState1& l, uint32_t w, uint32_t h, uint32_t n, uint32_t preset, uint32_t cw = 0,
                        uint32_t ch = 0) {
     if (cw < w || ch < h) { cw = w; ch = h; }
-    if (l.w == w && l.h == h && l.cw == cw && l.ch == ch && l.n == n && l.preset == preset && l.base[0]) return true;
+    const bool compose = io.compose_slot_motion();
+    if (compose == bool(l.composed) && l.w == w && l.h == h && l.cw == cw && l.ch == ch && l.n == n && l.preset == preset && l.base[0]) return true;
     // (a dynamic resolution) only the size moved, inside the one the surfaces were made at: the passes go on, their state
     // carried into the new size (below)
-    const bool carry = l.valid && l.base[0] && l.w && l.h && (l.w != w || l.h != h) && l.cw == cw && l.ch == ch &&
+    const bool carry = !compose && !l.composed && l.valid && l.base[0] && l.w && l.h && (l.w != w || l.h != h) && l.cw == cw && l.ch == ch &&
                        l.n == n && l.preset == preset && io.sized() && io.has_il();
     const uint32_t ow = l.w, oh = l.h;
     bool ok = true;
@@ -332,6 +338,13 @@ inline bool il_ensure1(FlowIo& io, IlState1& l, uint32_t w, uint32_t h, uint32_t
         uint32_t pw = cw, ph = ch;
         for (uint32_t k = 0; k < 6; ++k) { pw = (pw + 1) / 2; ph = (ph + 1) / 2; io.retire(l.pyr[k]); make(l.pyr[k], Fmt::kHalf, pw * n, ph); }
         l.pyr_n = n;
+    }
+    // Pixel-space motion cannot be reused across grid or slot-count changes.
+    for (Surf& x : l.ring) io.retire(x);
+    io.retire(l.composed);
+    if (compose) {
+        for (uint32_t i=0;i<n;++i) make(l.ring[i],Fmt::kRG32F,w,h);
+        make(l.composed,Fmt::kRG16F,w,h);
     }
     if (!ok) { il_release1(io, l); return false; }
     l.w = w; l.h = h; l.cw = cw; l.ch = ch; l.n = n; l.preset = preset;
@@ -532,6 +545,7 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
         NetCall c = tmpl;
         c.pass = k;
         c.interleaved_slots = n;
+        if (!reset && L.composed) c.slot_motion=L.composed;
         c.input = input;
         c.output = o.f_out;
         c.reset = reset;
@@ -560,6 +574,22 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
         L.frame = 1;
     } else {
         const uint32_t slot = L.frame % n;
+        if (L.composed) {
+            // Mode 2 records the current one-frame field and walks the ring
+            // only back to the last invocation of this network slot.
+            struct MotionPush {
+                uint32_t size[2],base[2],grid[2]; float scale[2];
+                uint32_t mode,cur,age,count;
+            } mp{{mw,mh},{ip.mbase[0],ip.mbase[1]},{ip.mgrid[0],ip.mgrid[1]},
+                 {ip.mscale[0],ip.mscale[1]},2u,slot,std::min(n,L.frame-L.last[slot]),n};
+            std::vector<Use> views{{0,f.motion,false},{7,L.composed,true}};
+            for(uint32_t i=0;i<8;++i) {
+                Surf field=L.ring[i<n?i:0];
+                views.push_back({i<3?1+i:5+i,field,false});
+                views.push_back({i<3?4+i:10+i,field,true});
+            }
+            if(!run(8,2,views,&mp,sizeof mp,(mw+15)/16,(mh+15)/16)) return false;
+        }
         if (!il(3u, slot, true)) return false;
         moved = true;
         if (!il(0u, slot, true) || !pyramid() || !il(4u, slot, true) || !network(slot, false, true))

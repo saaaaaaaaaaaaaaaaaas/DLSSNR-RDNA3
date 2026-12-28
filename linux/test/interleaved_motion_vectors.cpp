@@ -65,6 +65,11 @@ int main(int argc,char** argv) try {
     p.mode=2;p.age=2;c.one_shot(dispatch);
     std::vector<_Float16> bad_output(W*H*2);c.download(comp,bad_output.data(),bad_output.size()*2);
     assert(std::isnan(float(bad_output[bad]))&&std::isnan(float(bad_output[edge])));
+    // The adjacent NaN has exactly zero weight at an integer pixel centre.
+    std::fill(motion.begin(),motion.end(),0.f);
+    c.upload(mv,motion.data(),motion.size()*4);
+    p.cur=1;c.one_shot(dispatch);c.download(comp,bad_output.data(),bad_output.size()*2);
+    assert(float(bad_output[bad-2])==0.f && std::isnan(float(bad_output[bad])));
     puts("Invalid and out-of-bounds trajectories: rejected");
     kernel.destroy();c.destroy(comp);for(auto& im:ring)c.destroy(im);c.destroy(mv);c.destroy();
     return 0;
