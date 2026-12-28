@@ -29,9 +29,10 @@ vec4 network_path(ivec2 p,vec2 mv,vec3 c,float d,bool first,uint full) {
         vec2 sum=vec2(0),f=fract(q);
         float confidence=0;
         for(int y=0;y<2;y++) for(int x=0;x<2;x++) {
+            vec2 w=mix(1-f,f,vec2(x,y));
+            if(!(w.x*w.y>0.)) continue;
             ivec2 a=min(ivec2(q)+ivec2(x,y),size-1);
             vec4 prev=first?vec4(0,0,0,1):imageLoad(path,a);
-            vec2 w=mix(1-f,f,vec2(x,y));
             float k=w.x*w.y*prev.a*agreement(c,d,texelFetch(previous_guide,a,0));
             sum+=k*prev.xy;
             confidence+=k;

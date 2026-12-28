@@ -27,7 +27,8 @@ def main():
         hashes = {}
 
         def run(interval, enabled, pre=1, post=1, fast=0, fused=0):
-            env = dict(os.environ, RUN_SEQUENCE_NETWORK_HISTORY=str(enabled), RUN_SEQUENCE_QUALITY='1',
+            # Hash equivalent transports independently of wall time. temporal_quality tests timed Release.
+            env = dict(os.environ, RUN_SEQUENCE_RELEASE_MS='0', RUN_SEQUENCE_NETWORK_HISTORY=str(enabled), RUN_SEQUENCE_QUALITY='1',
                        RUN_SEQUENCE_FUSED=str(fused), RUN_SEQUENCE_NETWORK_FAST=str(fast), RUN_SEQUENCE_HALF_OUT=str(scene / 'out-%02d.f16'),
                        RUN_SEQUENCE_PRE=str(pre), RUN_SEQUENCE_POST=str(post), RUN_SEQUENCE_CUT='13',
                        RUN_SEQUENCE_DEPTH=str(scene / 'depth-%02d.f32'))

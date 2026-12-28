@@ -236,6 +236,27 @@ struct QualityTest: Test {
             }
         }
     }
+    void fill_confidence(const char* shaders,int histories,bool donors) {
+        nr::SeamlessHistory hist;
+        hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,0);
+        std::fill(src.begin(),src.end(),.25f);
+        std::fill(z.begin(),z.end(),.7f);
+        std::fill(mv.begin(),mv.end(),0);
+        upload(); frame(hist,0,0);
+        unsigned center=w*(h/2)+w/2;
+        if(donors) mv[2*center]=2.f;
+        else std::fill(mv.begin(),mv.end(),2.f);
+        std::vector<_Float16> data(4*w*h);
+        for(unsigned age=1;age<=3;++age) {
+            upload(); frame(hist,0,age,false,.32f,true);
+            std::fill(mv.begin(),mv.end(),0);
+            ctx.download(hist.tone[hist.rotation&1],data.data(),data.size()*2);
+            float a=data[4*center+3];
+            assert(donors ? a>.15f && a<.22f : a==0.f);
+            ctx.download(hist.residual[hist.rotation&1],data.data(),data.size()*2);
+            assert(data[4*center+3]==0.f);
+        }
+    }
     void release_test(const char* shaders,int histories,int fps,int n) {
         nr::SeamlessHistory hist;
         hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,0);
@@ -246,7 +267,8 @@ struct QualityTest: Test {
         assert(hist.release_step(100,start)==0);
         upload(); frame(hist,0,0);
         auto target=src;
-        for(size_t i=0;i<target.size();i+=4) {target[i]=.5f;target[i+1]=.125f;}
+        for(size_t i=0;i<target.size();i+=4) {target[i]=.25f*std::exp2(.1f);target[i+1]=.25f*std::exp2(-.1f);}
+        // This step fits inside the clamp and isolates the exponential response.
         float first=0;
         for(int i=1;i<=fps/10;++i) {
             const auto now=start+std::chrono::nanoseconds(1000000000LL*i/fps);
@@ -254,7 +276,7 @@ struct QualityTest: Test {
             upload();
             if((i-1)%n==0) ctx.upload(answer,target.data(),target.size()*4);
             frame(hist,0,(i-1)%n,false,a);
-            float progress=1-std::pow(.1f,10.f*i/fps);
+            float progress=.1f*(1-std::pow(.1f,10.f*i/fps));
             if(i==1) first=output[0];
             assert(std::abs(std::log2(output[0]*4)-progress)<.004f);
             assert(std::abs(std::log2(output[1]*4)+progress)<.004f);
@@ -262,6 +284,12 @@ struct QualityTest: Test {
         }
         printf("Release 100 ms histories=%d fps=%d N=%d red first=%g final=%g\n",histories,fps,n,first,output[0]);
         upload(); frame(hist,0,0,true,.1f);
+        // A one-stop jump must clamp stale history even under unit trust.
+        upload();
+        for(size_t i=0;i<target.size();i+=4) {target[i]=.5f;target[i+1]=.125f;}
+        ctx.upload(answer,target.data(),target.size()*4);
+        frame(hist,0,0,false,.1f);
+        assert(output[0]>.45f && output[1]<.14f);
     }
     float measure(const char* shaders,unsigned test,unsigned flags,int histories) {
         nr::SeamlessHistory hist;
@@ -303,7 +331,7 @@ struct QualityTest: Test {
     }
     // A slowly changing full-NR gain on a static surface. No true detail
     // changes. A cut on a skipped frame must erase the predicted lighting.
-    float ramp(const char* shaders,int histories,bool prediction) {
+    float ramp(const char* shaders,int histories,bool prediction,float release) {
         const unsigned flags=prediction ? (1u<<23)|(41u<<24)|(1u<<30) : 0;
         nr::SeamlessHistory hist;
         hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
@@ -319,7 +347,7 @@ struct QualityTest: Test {
                 for(unsigned k=0;k<w*h;k++) for(unsigned ch=0;ch<3;ch++) fresh[4*k+ch]=target;
                 ctx.upload(answer,fresh.data(),fresh.size()*4);
             }
-            frame(hist,flags,i%3);
+            frame(hist,flags,i%3,false,release);
             if(i>=7&&i%3) error+=std::abs(output[0]-target);
         }
         frame(hist,flags,1,true);
@@ -387,8 +415,9 @@ int main(int argc,char** argv) {
     for(int histories:{1,2}) for(bool protect:{false,true}) t.ground_test(argv[1],histories,protect);
     for(int histories:{1,2}) for(int fps:{30,60,120}) for(int n:{2,3,4})
         t.release_test(argv[1],histories,fps,n);
-    for(int histories:{1,2}) {
-        float before=t.ramp(argv[1],histories,false),after=t.ramp(argv[1],histories,true);
+    for(int histories:{1,2}) for(bool donors:{false,true}) t.fill_confidence(argv[1],histories,donors);
+    for(int histories:{1,2}) for(float release:{0.f,.32f}) {
+        float before=t.ramp(argv[1],histories,false,release),after=t.ramp(argv[1],histories,true,release);
         printf("Lighting ramp histories=%d MAE before=%g after=%g\n",histories,before,after);
         assert(after<before);
     }

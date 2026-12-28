@@ -10,12 +10,15 @@ Projection gather_history(sampler2D r, sampler2D g, sampler2D low,
         ivec2 t=base+ivec2(x,y);
         float w=(x==0?1-f.x:f.x)*(y==0?1-f.y:f.y);
         if(!(w>0.) || !inside(vec2(t))) continue;
-        vec4 guide=texelFetch(g,t,0),e=texelFetch(r,t,0),l=texelFetch(low,t,0);
+        vec4 guide=texelFetch(g,t,0);
+        float depth_match=depth_weight(d,guide.a);
+        if(!(depth_match>0.)) continue;
+        vec4 e=texelFetch(r,t,0),l=texelFetch(low,t,0);
         vec4 target=texelFetch(a,t,0),stats=texelFetch(h,t,0);
         float color=color_weight(c,guide.rgb);
         if(stable_option(DARK_CONFIDENCE) && color<1. && w>0.)
             color=max(color,shadow_trust(ivec2(gl_GlobalInvocationID.xy),c,guide.rgb));
-        w*=depth_weight(d,guide.a)*color;
+        w*=depth_match*color;
         if(!(w>0)) continue; // zero times NaN is not a rejected sample
         if(pc.age!=0u && reject_shadow(c,guide.rgb,l.rgb,e.rgb)) continue;
         float bias=exposure_floor(c,guide.rgb);

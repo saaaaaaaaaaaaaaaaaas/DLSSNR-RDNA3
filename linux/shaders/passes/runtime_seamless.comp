@@ -206,12 +206,17 @@ void reproject(ivec2 p) {
     float dw=0,tw=0;
     for(int y=0;y<2;y++) for(int x=0;x<2;x++) {
         ivec2 t=bounded(base+ivec2(x,y));
-        vec4 g=texelFetch(previous_guide,t,0),e=texelFetch(previous_residual,t,0);
-        vec4 low=texelFetch(previous_tone,t,0),a=texelFetch(previous_target,t,0),h=texelFetch(previous_statistics,t,0);
         float bil=(x==0?1-f.x:f.x)*(y==0?1-f.y:f.y);
+        if(!(bil>0.)) continue;
+        vec4 g=texelFetch(previous_guide,t,0);
+        float depth_match=depth_weight(tracked,g.a);
+        if(!(depth_match>0.)) continue;
+        vec4 e=texelFetch(previous_residual,t,0);
+        vec4 low=texelFetch(previous_tone,t,0),a=texelFetch(previous_target,t,0),h=texelFetch(previous_statistics,t,0);
         float color=color_weight(c,g.rgb);
         if(stable_option(DARK_CONFIDENCE) && color<1.) color=max(color,shadow_trust(p,c,g.rgb));
-        float surface=depth_weight(tracked,g.a)*color;
+        float surface=depth_match*color;
+        if(!(surface>0.)) continue;
         if(pc.age!=0u && reject_shadow(c,g.rgb,low.rgb,e.rgb)) continue;
         float wt=bil*surface*clamp(low.a,0,1);
         if(!finite3(low.rgb)||!finite3(a.rgb)) wt=0;
@@ -244,7 +249,7 @@ vec4 fresh_low(ivec2 p) {
     if(ws<1e-5) return vec4(0);
     mean/=ws;return vec4(sum/ws,max(mean2/ws-mean*mean,0));
 }
-vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance) {
+vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance,out float filled) {
     vec3 sum=vec3(0);float ws=0,vs=0;
     const ivec2 dir[8]=ivec2[8](ivec2(1,0),ivec2(1,1),ivec2(0,1),ivec2(-1,1),ivec2(-1,0),ivec2(-1,-1),ivec2(0,-1),ivec2(1,-1));
     if(enabled(ADAPTIVE_FILL)) {
@@ -254,7 +259,7 @@ vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance) {
             for(int i=0;i<8;i++) {
                 ivec2 t=bounded(p+dir[i]*radius[r]);
                 vec4 g=imageLoad(projected_tone,t);
-                if(!(g.a>0.05)) continue;
+                if(!(g.a>.25)) continue;
                 vec3 donor=color_at(t);
                 float w=depth_weight(d,depth_at(t))*color_weight(c,donor)*g.a;
                 // Reject a ray crossing a shadow boundary even when its endpoints match.
@@ -266,10 +271,9 @@ vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance) {
             }
             if(ws>=0.25) break;
         }
-        variance=ws>1e-5?vs/ws:0;return ws>1e-5?sum/ws:vec3(0);
-    }
-    for(int r=0;r<2;r++) for(int i=0;i<8;i++) {
+    } else for(int r=0;r<2;r++) for(int i=0;i<8;i++) {
         ivec2 t=bounded(p+dir[i]*(r==0?4:24));vec4 g=imageLoad(projected_tone,t),a=imageLoad(projected_target,t);
+        if(!(g.a>.25)) continue;
         vec3 donor=color_at(t);
         if(reject_shadow(c,donor,a.rgb,vec3(0))) continue;
         float w=depth_weight(d,depth_at(t))*color_weight(c,donor)*g.a/(1.0+float(r));
@@ -277,9 +281,13 @@ vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance) {
         // stale neural chroma/detail. Filled fields never gain detail confidence.
         sum+=vec3(dot(a.rgb,kLuma))*w;vs+=a.a*w;ws+=w;
     }
-    variance=ws>1e-5?vs/ws:0;return ws>1e-5?sum/ws:vec3(0);
+    // Survive subsequent skips, but never serve as a new fill donor.
+    bool valid=ws>1e-5 && finite3(sum) && !isnan(vs) && !isinf(vs);
+    filled=valid?.18:0.;
+    variance=valid?vs/ws:0.;
+    return valid?sum/ws:vec3(0);
 }
-void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool full) {
+void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool full,float filled) {
     vec4 old=imageLoad(projected_tone,p),h=imageLoad(projected_statistics,p);
     bool trusted=pc.valid!=0u&&old.a>0.05;
     float change=trusted?input_change(p,c):0;
@@ -291,7 +299,8 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
     // frames; targets advance at full NR cadence, so N=3/4 cannot alias this detector.
     // Do not protect stale history on motion, cuts or real shading changes.
     float pulse=0;
-    if(trusted&&pc.samples>=3u) {
+    if(!full&&trusted) raw_l=h.x;
+    if(full&&trusted&&pc.samples>=3u) {
         float near_old=min(abs(raw_l-h.y),abs(raw_l-h.z));
         pulse=smoothstep(0.003,0.03,abs(raw_l-h.x)-near_old);
     }
@@ -301,37 +310,31 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
     response=max(response,smoothstep(0.04,0.25,sqrt(max(anchor.a,0))));
     float alpha=mix(mix(0.45,0.12,instability),0.85,response);
     alpha=trusted?max(alpha,1-old.a):1;
+    // Release sets the time constant. Keep clamping, pulse rejection,
+    // transition and prediction in the same path even at unit trust.
+    float adaptive=alpha, follow=0.;
+    if(pc.release_alpha>1e-6 && trusted) {
+        float trust=smoothstep(.25,.9,old.a)*(1.-smoothstep(.1,.5,change));
+        if(stable_option(MOTION_RELEASE)) {
+            follow=(1.-silhouette(p,vector_at(p)))*fg_strength();
+            trust=max(trust,follow*smoothstep(.35,.9,old.a)*(1.-smoothstep(.15,.6,change)));
+            follow*=trust;
+        }
+        alpha=mix(alpha,pc.release_alpha*(1.-.73*instability),trust);
+    }
     if(full&&trusted&&enabled(TRANSITION)) {
         float agreement=(1-smoothstep(.05,.32,change))*smoothstep(.25,.9,old.a);
-        alpha*=1-.32*fg_strength()*agreement*smoothstep(.45,.85,alpha)*(1-smoothstep(.05,.32,abs(raw_l-h.x)));
+        alpha*=1-.32*fg_strength()*agreement*smoothstep(.45,.85,adaptive)*(1-smoothstep(.05,.32,abs(raw_l-h.x)));
     }
     float margin=0.12+2*sqrt(max(anchor.a,0))+0.2*instability;
     vec3 carried=clamp(old.rgb,anchor.rgb-margin,anchor.rgb+margin);
     vec3 filtered=mix(carried,anchor.rgb,alpha);
-    if(!full&&trusted&&enabled(PREDICT)) {
-        if(pc.samples>=2u) filtered+=vec3(alpha*predict_gain(h,change,old.a,anchor.a));
-        raw_l=h.x;
+    if(follow>0.) {
+        float dt=1.-pow(max(0.,1.-alpha),full?2.:1.65);
+        filtered=mix(filtered,motion_release(carried,anchor.rgb,c,dt),follow);
     }
-    // Advance log RGB gain toward the latest full target on every real frame.
-    // Unreliable correspondences retain adaptive rejection. No time filter on
-    // detail, learned history or raw targets. Older hosts leave this word 0/1u.
-    if(pc.release_alpha>1e-6 && trusted) {
-        float trust=smoothstep(.25,.9,old.a)*(1.-smoothstep(.1,.5,change));
-        vec3 released=mix(old.rgb,anchor.rgb,pc.release_alpha);
-        if(stable_option(MOTION_RELEASE)) {
-            float consistency=1.-silhouette(p,vector_at(p));
-            float follow=consistency*fg_strength();
-            // A fresh NR target arrives only once per interval. Compensate for
-            // the lag on coherent motion, with less catch-up between refreshes.
-            // Scale elapsed time in the exponential response to retain FPS scaling.
-            float dt=pc.release_alpha;
-            float steps=full?2.:1.65;
-            dt=1.-pow(max(0.,1.-dt),steps);
-            released=mix(released,motion_release(old.rgb,anchor.rgb,c,dt),follow);
-            trust=max(trust,follow*smoothstep(.35,.9,old.a)*(1.-smoothstep(.15,.6,change)));
-        }
-        filtered=mix(filtered,released,trust);
-    }
+    if(!full&&trusted&&enabled(PREDICT)&&pc.samples>=2u)
+        filtered+=vec3(alpha*predict_gain(h,change,old.a,anchor.a));
     if(trusted && stable_option(DERIVATIVE_LIMIT)) {
         // Bound the first difference of the NR edit only. Real lighting
         // changes and unreliable motion release the bound immediately.
@@ -342,7 +345,7 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
         filtered+=vec3(correction*trust*fg_strength()*(1.-silhouette(p,vector_at(p))));
     }
     if(!finite3(filtered)) filtered=vec3(0);
-    float tone_conf=full?detail_conf:old.a;
+    float tone_conf=full?detail_conf:max(old.a,filled);
     imageStore(next_tone,p,vec4(filtered,clamp(tone_conf,0,1)));
     imageStore(next_target,p,vec4(anchor.rgb,max(anchor.a,0)));
     imageStore(next_statistics,p,vec4(raw_l,trusted?(full?h.x:h.y):raw_l,trusted?(full?h.y:h.z):raw_l,instability));
@@ -480,11 +483,12 @@ void main() {
             }
             detail=mix(clamp(old.rgb,lo,hi),detail,alpha);
         }
-        stabilize(p,src.rgb,a,detail,finite3(fresh)?1:0,true);
+        stabilize(p,src.rgb,a,detail,finite3(fresh)?1:0,true,0.);
     } else {
         vec4 a=imageLoad(projected_target,p),low=imageLoad(projected_tone,p),d=imageLoad(projected,p);
+        float filled=0.;
         if(low.a<0.05) {
-            a.rgb=pc.fill!=0u&&pc.valid!=0u?fill_tone(p,src.rgb,depth_at(p),a.a):vec3(0);
+            a.rgb=pc.fill!=0u&&pc.valid!=0u?fill_tone(p,src.rgb,depth_at(p),a.a,filled):vec3(0);
             if(enabled(PROTECT)&&pc.fill!=0u&&pc.valid!=0u) {
                 vec4 donor=surface_gain(p,src.rgb,depth_at(p));
                 vec3 safe=clamp(donor.rgb,a.rgb-.065,a.rgb+.065);
@@ -513,6 +517,6 @@ void main() {
             if(enabled(REACTIVE)) d.a*=reactive_weight(p,src.rgb);
             if(enabled(CLIP_EDIT)) d.rgb=clip_edit(p,src.rgb,d.rgb);
         }
-        stabilize(p,src.rgb,a,d.rgb,d.a,false);
+        stabilize(p,src.rgb,a,d.rgb,d.a,false,filled);
     }
 }
