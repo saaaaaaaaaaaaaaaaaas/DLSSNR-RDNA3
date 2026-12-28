@@ -1408,7 +1408,8 @@ struct Session::Impl {
     // Controls::reuse_every was asked for once: from then on every runtime is built able to reuse the network's edit.
     // Never cleared, so the cache keeps one kind of runtime.
     bool reuse_want{}, build_reuse{};
-    uint32_t temporal_bytes_per_pixel{};
+    TemporalSettings temporal_budget{false};
+    std::map<uint64_t, std::chrono::steady_clock::time_point> temporal_seen;
     std::shared_ptr<TemporalClock> real_temporal_clock=std::make_shared<TemporalClock>();
     std::chrono::steady_clock::time_point reuse_logged{};
     int call_net{-1};   // Session::set_call_network
@@ -1818,7 +1819,19 @@ double Session::Impl::guess_px(uint32_t w, uint32_t h) const {
 // (fits_in_memory). `on_this_gpu`: this network's own measurement on this GPU was used.
 uint64_t Session::Impl::need_for(int net, uint32_t w, uint32_t h, bool* on_this_gpu) const {
     if (on_this_gpu) *on_this_gpu = false;
-    const uint64_t history = uint64_t(w) * h * temporal_bytes_per_pixel;
+    // Estimate a fresh runtime. Existing runtimes already consume heap budget.
+    // Reserve one history per recently active feature sharing this extent.
+    uint64_t history = temporal_history_bytes(temporal_budget, w, h);
+    if (history) {
+        const auto cutoff = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+        unsigned count = 1;
+        for (const auto& [id, seen] : temporal_seen) {
+            if (id == current_feature || seen < cutoff) continue;
+            const auto it = feature_extent.find(id);
+            if (it != feature_extent.end() && it->second == std::make_pair(w, h)) ++count;
+        }
+        history *= count;
+    }
     const char* e = std::getenv("NR_ARENA_REUSE");
     if (e && *e && std::atoi(e) == 0) return history + table_need(net, w, h);
     const bool known = net >= 0 && net < nr::kNetworkChoices && measured[net].valid;
@@ -2395,9 +2408,12 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
 #if NR_ARCH_RDNA3
     // Lazy Temporal images are absent from the initial build ledger. Reserve
     // the base image footprint at actual NR extent (before alignment).
-    temporal_bytes_per_pixel = controls.reuse_every < 2 ? 0u :
-        (controls.temporal.history_frames >= 2 ? 152u : (controls.temporal.optical_flow_lite ? 128u : 136u)) +
-        (controls.temporal.network_history && (!controls.temporal.network_history_fast || controls.temporal.history_frames < 2) ? 48u : 0u);
+    temporal_budget = controls.temporal;
+    temporal_budget.enabled = controls.reuse_every >= 2;
+    if (temporal_budget.enabled) {
+        temporal_seen[current_feature] = last_call;
+        if (temporal_seen.size() > 64) temporal_seen.erase(temporal_seen.begin());
+    } else temporal_seen.clear();
 #endif
     if (controls.reuse_every >= 2 && !reuse_want) {
         reuse_want = true;
@@ -3893,6 +3909,7 @@ void Session::release_feature(uint64_t feature) {
     // what it last ran against: a feature that is gone holds no network (make_room / park count these references)
     const auto forget = [&](uint64_t f) {
         impl_->real_temporal_clock->features.erase(f);
+        impl_->temporal_seen.erase(f);
         impl_->feature_slot.erase(f);
         impl_->feature_runtime.erase(f);
     };

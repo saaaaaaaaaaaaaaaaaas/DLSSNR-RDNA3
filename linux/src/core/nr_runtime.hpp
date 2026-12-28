@@ -58,6 +58,23 @@ struct TemporalSettings {
     bool optical_flow_lite = false;
     int optical_flow_resolution = 50; // percent of the NR input width/height
 };
+// One new SeamlessHistory, before image alignment and 1x1 placeholders.
+// Keep in sync with SeamlessHistory::create, including partial flow cells.
+inline uint64_t temporal_history_bytes(const TemporalSettings& t, uint32_t w, uint32_t h) {
+    if (!t.enabled) return 0;
+    const bool older = t.history_frames >= 2;
+    const uint64_t pixels = uint64_t(w) * h;
+    uint64_t bytes = pixels * (older ? 152 : t.optical_flow_lite ? 128 : 136);
+    if (t.network_history && (!t.network_history_fast || !older)) bytes += pixels * 48;
+    if (t.motion_refinement) bytes += pixels * 8;
+    if (t.multi_scale) bytes += (older ? 3 : 2) * 32ull * ((w+1)/2) * ((h+1)/2);
+    if (t.optical_flow_lite) {
+        const uint32_t d = t.optical_flow_resolution <= 25 ? 4 : t.optical_flow_resolution <= 50 ? 2 : 1;
+        bytes += 24ull * ((w+d-1)/d) * ((h+d-1)/d);
+    }
+    return bytes;
+}
+
 // Owned by the host session, shared by its cached runtimes. A resize/rebuild
 // invalidates image history but must not restart the real-frame cadence.
 struct TemporalClock { std::map<uint64_t,TemporalCadence> features; };
