@@ -24,6 +24,7 @@ void ensure_ditto(VkCommandBuffer cmd, uint32_t passes) {
     if (!programs[kDittoPrepare].pipeline) {
         // The old prepare shader downsampled a decoded frame. Reject that ABI instead of silently using it here.
         const auto code = read_spirv(cfg.shaders + "/renodx_ditto_prepare.spv");
+        ditto_motion_format = prepare_motion_format(code);
         bool phase_layout = false;
         for (size_t i = 5; i < code.size();) {
             const uint32_t op = code[i] & 0xffffu, len = code[i] >> 16;
@@ -51,7 +52,7 @@ void ensure_ditto(VkCommandBuffer cmd, uint32_t passes) {
     std::vector<VkImage> clear;
     if (!ditto_depth.handle) {
         ditto_depth = make_image(NW, NH, VK_FORMAT_R32_SFLOAT, rw);
-        ditto_motion = make_image(NW, NH, VK_FORMAT_R32G32B32A32_SFLOAT, rw);
+        ditto_motion = make_image(NW, NH, ditto_motion_format, rw);
         ditto_result = make_image(W, H, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
         ditto_change = make_image(1, 1, VK_FORMAT_R32_SFLOAT, rw);
         clear.push_back(ditto_change.handle);

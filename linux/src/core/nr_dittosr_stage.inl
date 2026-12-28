@@ -33,15 +33,11 @@ void ensure_ditto(VkCommandBuffer cmd, uint32_t passes) {
     if (!programs[kDittoResidual].pipeline || !ditto_constants) {
         // The old prepare shader downsampled a decoded frame. Reject that ABI instead of silently using it here.
         const auto code = read_spirv(cfg.shaders + "/renodx_ditto_prepare.spv");
+        ditto_motion_format = prepare_motion_format(code);
         bool phase_layout = false;
-        // Old packages wrote RGBA32F. Keep the image format compatible with
-        // their prepare module when only the plugin has been updated.
-        ditto_motion_format = VK_FORMAT_R32G32B32A32_SFLOAT;
         for (size_t i = 5; i < code.size();) {
             const uint32_t op = code[i] & 0xffffu, len = code[i] >> 16;
             if (!len || i + len > code.size()) break;
-            if (op == 25 && len >= 9 && code[i + 8] == 6) // OpTypeImage Rg32f
-                ditto_motion_format = VK_FORMAT_R32G32_SFLOAT;
             if (op == 72 && len == 5 && code[i + 2] == 9 && code[i + 3] == 35 && code[i + 4] == 64)
                 phase_layout = true; // push member 9: output jitter, at byte 64
             i += len;
@@ -106,7 +102,7 @@ void ensure_ditto(VkCommandBuffer cmd, uint32_t passes) {
         for (unsigned i = 0; i < 2; ++i) {
             pass.mda[i] = make_image(NW, NH, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
             // Only older motion shaders consume the two RG8 envelope images.
-            if (programs[kDittoMotion].bindings.count(21)) {
+            if (programs[kDittoMotion].bindings.count(14) || programs[kDittoMotion].bindings.count(21)) {
                 pass.env[i] = make_image(NW, NH, VK_FORMAT_R8G8_UNORM, rw);
                 clear.push_back(pass.env[i].handle);
             }

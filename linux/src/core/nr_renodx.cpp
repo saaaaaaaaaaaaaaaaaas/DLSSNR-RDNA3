@@ -585,6 +585,27 @@ struct Stage::Impl {
     VkSampler ditto_sampler{};
     VkBuffer ditto_constants{};
     VkDeviceMemory ditto_constants_memory{};
+    // Resolve the storage image at set 0, binding 6 through its variable
+    // and pointer type. Other RG32F images are unrelated to the motion ABI.
+    static VkFormat prepare_motion_format(const std::vector<uint32_t>& code) {
+        std::map<uint32_t,uint32_t> bindings, sets, variables, pointers, formats;
+        for(size_t i=5;i<code.size();) {
+            const unsigned op=code[i]&65535u, len=code[i]>>16;
+            if(!len || len>code.size()-i) break;
+            if(op==71 && len==4 && code[i+2]==33) bindings[code[i+1]]=code[i+3];
+            if(op==71 && len==4 && code[i+2]==34) sets[code[i+1]]=code[i+3];
+            if(op==59 && len>=4) variables[code[i+2]]=code[i+1];
+            if(op==32 && len==4) pointers[code[i+1]]=code[i+3];
+            if(op==25 && len>=9 && code[i+7]==2) formats[code[i+1]]=code[i+8];
+            i+=len;
+        }
+        for(const auto& [id,binding]:bindings) if(binding==6 && sets[id]==0) {
+            const auto format=formats[pointers[variables[id]]];
+            if(format==6) return VK_FORMAT_R32G32_SFLOAT;
+            if(format==1) return VK_FORMAT_R32G32B32A32_SFLOAT;
+        }
+        throw std::runtime_error("Unsupported Ditto prepare motion binding");
+    }
     VkFormat ditto_motion_format = VK_FORMAT_R32G32B32A32_SFLOAT;
     Image ditto_depth, ditto_motion, ditto_result, ditto_change;
     Image ditto_edit, ditto_full_depth, ditto_full_motion;
