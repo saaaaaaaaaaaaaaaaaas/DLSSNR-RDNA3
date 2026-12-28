@@ -3,6 +3,9 @@
 // zero K and contribute no probability to P.V). NR_VT_GUARD 0: a full chunk,
 // where both tests are constant and the zero-or-load phi they created - which
 // ACO copied with four byte-inserting `v_perm_b32` a dword - does not exist.
+// Only skip whole padded tiles with FP32 accumulation. Keep the
+// original rounding schedule on partial-precision paths.
+#define NR_SKIP_PAD (NR_BOUNDED_PROB && NR_VPRENORMALIZED && NR_ACC_F16 == 0)
         for (uint kb = 0u; kb < uint(NR_KC); kb += 16u) {
             // K as the A operand: the same addresses its ColumnMajor B load read.
             NR_FRAG_A kfr[2];
@@ -32,6 +35,9 @@
             // probabilities that multiply a padding tile are already zero, and a
             // load that is always in bounds is always the same basic block.
             NR_FRAG_A vf[2];
+#if NR_SKIP_PAD
+            if (NR_VT_GUARD == 0 || j0 + kb < pc.tokens)
+#endif
             for (uint n = 0u; n < 2u; ++n)
 #if NR_VADDR && NR_VT_GUARD == 0
                 NR_LOAD_A_COL(vf[n], act_e4m3, vcb + kb * X3 + n * 256u, 16u);
@@ -42,6 +48,9 @@
 #endif
             for (uint b = 0u; b < uint(NR_QB); ++b) {
                 NR_FRAG_ACC lg = NR_ACC_ZERO;
+#if NR_SKIP_PAD
+                if (NR_VT_GUARD == 0 || j0 + kb < pc.tokens)
+#endif
                 for (uint d = 0u; d < 2u; ++d) NR_MMA(lg, kfr[d], qfr[b][d]);
                 // The probabilities, already rounded onto the e4m3 grid.
                 NR_FRAG_ACC16 ph;
@@ -116,7 +125,11 @@
                 // component `c` of this lane is key `2c + l/16`, the partner's is
                 // `2c + 1 - l/16`. A padding key tile is killed here exactly as
                 // it was before the transpose.
+#if NR_SKIP_PAD
+                if (NR_VT_GUARD != 0 && j0 + kb >= pc.tokens) continue;
+#else
                 if (NR_VT_GUARD != 0 && j0 + kb >= pc.tokens) ph = NR_FRAG_ACC16(0.0);
+#endif
                 NR_FRAG_B pf;
                 {
                     const bool lo = sl < 16u;
@@ -140,3 +153,4 @@
                 }
             }
         }
+#undef NR_SKIP_PAD

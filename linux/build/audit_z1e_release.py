@@ -219,7 +219,7 @@ def main():
             expected = overrides.get(mode, {}).get(relative, expected)
             # Wide uses the same bounded probability quantizer as Turbo Ultra.
             if relative == 'g_vitattn.spv':
-                expected = '7f7083a51fd01cb27d205e4ff65eb927c444cb99c262891647dee8f82a053110'
+                expected = '0b52b28d01800b4fb9c0edf76f1846551cabc46dbe226886e5b59e6fcebad4d8'
             # Pre and post now accept a projected history. Validate those six
             # shared modules against the tested RDNA3 Ultra adapters separately.
             if relative.startswith('temporal/temporal_'):
