@@ -54,15 +54,17 @@ bool older_coordinate(vec2 q,vec3 c,float d,out vec2 oldq) {
     // Motion stored alongside t-1 describes t-1 -> t-2. Composing these two
     // fields also handles acceleration; 2 * current motion does not.
     ivec2 t=bounded(ivec2(round(q)));
-    vec4 g=texelFetch(previous_guide,t,0);vec2 mv=texelFetch(previous_motion,t,0).xy;
-    if(any(isnan(mv))||any(isinf(mv))) return false;
-    if(depth_weight(d,g.a)*color_weight(c,g.rgb)<0.25) {
+    vec4 g=texelFetch(previous_guide,t,0);
+    float dw=depth_weight(d,g.a);
+    if(dw*color_weight(c,g.rgb)<0.25) {
         // A closer t-1 surface hides the background motion. Predict its
         // coordinate only; gather_history still validates the t-2 surface.
-        if(pc.has_depth==0u || !(pc.reversed_z!=0u ? g.a>d : g.a<d)) return false;
+        if(pc.has_depth==0u || dw>=0.25 || !(pc.reversed_z!=0u ? g.a>d : g.a<d)) return false;
         oldq=q+(q-vec2(gl_GlobalInvocationID.xy));
         return inside(oldq);
     }
+    vec2 mv=texelFetch(previous_motion,t,0).xy;
+    if(any(isnan(mv))||any(isinf(mv))) return false;
     oldq=q+mv;return inside(oldq);
 }
 // At t+2 the receding side can have no t or t+1 history along background

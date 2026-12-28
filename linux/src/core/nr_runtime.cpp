@@ -3446,15 +3446,15 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         Impl::InputDomain& previous = fs ? fs->input : impl_->input_single;
         const bool domain_changed = !(input == previous);
         const bool history_open = (fs ? fs->latch : t.latch) && !temporal->reset && !domain_changed;
+        flow_open = history_open && (engine || (fs ? fs->estimated_previous : t.estimator_ready));
 #if NR_ARCH_RDNA3
         if(seamless && (seamless->options&SeamlessHistory::network)) {
-            if(!history_open || !seamless->have || t.hfresh || (!engine && fs && !fs->estimated_previous))
+            if(!flow_open || !seamless->have || t.hfresh)
                 seamless->anchored=false;
             bridge=seamless->anchored;
         }
 #endif
         gate = history_open && (!reuse_after_skip || bridge);
-        flow_open = history_open && (engine || (fs ? fs->estimated_previous : t.estimator_ready));
         gate = gate && flow_open;
         previous = input;
         // The pre block's noise seed, the DLL's rule: a counter in the pre node

@@ -210,6 +210,19 @@ struct PairTest : Test {
             return float(r[4*(W*40+64)]);
         };
         assert(std::abs(sample()-.058f)<.0002f);
+        std::vector<float> hidden(W*H*2,std::nanf(""));
+        ctx.upload(h.engine_motion,hidden.data(),hidden.size()*4);
+        assert(std::abs(sample()-.058f)<.0002f);
+        std::fill(hidden.begin(),hidden.end(),0.f);
+        ctx.upload(h.engine_motion,hidden.data(),hidden.size()*4);
+        auto changed=guide;
+        for(unsigned i=0;i<changed.size();i+=4) {
+            changed[i]=.9f;changed[i+1]=changed[i+2]=.01f;
+            changed[i+3]=std::nextafter(.7f,0.f);
+        }
+        ctx.upload(h.guide[h.current],changed.data(),changed.size()*4);
+        assert(sample()==0.f);
+        ctx.upload(h.guide[h.current],guide.data(),guide.size()*4);
         ctx.upload(h.guide[(h.current+2)%3],guide.data(),guide.size()*4);
         assert(sample()==0.f);
         for(unsigned i=3;i<guide.size();i+=4) guide[i]=.7f;
