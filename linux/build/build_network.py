@@ -200,19 +200,20 @@ def main():
     if a.profile != 'generic':
         apply_profile(table, profile_changes(a.arch, a.profile))
     for entry in table['pipelines'].values():
-        # Stream the multi-head expansion without changing its quantization.
-        # Leave qualified Wide and experimental width overrides untouched.
-        if (a.arch == 'rdna3' and a.profile == 'z1-extreme-turbo' and not a.ultra_f16_widths
-                and not a.small_ultra_speed and not a.ultra_wide_speed and not a.legacy_int4):
-            if entry['source'] == 'fswin_t.comp' and any(f'NR_C={w}' in entry['defines'] for w in (64,128,256)):
-                entry['defines'].append('NR_MLP_STREAM=1')
+        if a.arch == 'rdna3' and a.profile == 'z1-extreme-turbo':
             if entry['source'] == 'vit_attn.comp':
                 entry['defines'].append('NR_BOUNDED_PROB=1')
+            # Pruned widths may not tile the streaming expansion group. Wide
+            # profiles select their own streaming configuration below.
+            if (entry['source'] == 'fswin_t.comp' and a.ultra_mlp_divisor == 1
+                    and not a.ultra_f16_widths and not a.ultra_wide_speed
+                    and any(f'NR_C={w}' in entry['defines'] for w in (64,128,256))):
+                entry['defines'].append('NR_MLP_STREAM=1')
         if a.small_ultra_speed == 'stream' and entry['source'] == 'fswin_t.comp':
             d = entry['defines']
             if 'NR_PERSIST=1' in d and ('NR_PERSIST_DS=1' in d or 'NR_PERSIST_UPS=1' in d):
                 entry['defines'] = [x for x in d if not x.startswith('NR_WAVE_UNIFORM=')]
-                entry['defines'] += ['NR_MLP_STREAM=1', 'NR_WAVE_UNIFORM=1']
+                entry['defines'].append('NR_WAVE_UNIFORM=1')
         if entry['source'] == 'fswin_t.comp' and any(f'NR_C={w}' in entry['defines'] for w in a.ultra_f16_widths):
             entry['defines'] = [d for d in entry['defines'] if not d.startswith('NR_QUANT_F16_ONLY=')]
             entry['defines'].append('NR_QUANT_F16_ONLY=1')
