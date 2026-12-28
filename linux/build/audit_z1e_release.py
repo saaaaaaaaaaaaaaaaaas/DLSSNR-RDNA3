@@ -227,6 +227,9 @@ def main():
             # Wide uses the same bounded probability quantizer as Turbo Ultra.
             if relative == 'g_vitattn.spv':
                 expected = '0b52b28d01800b4fb9c0edf76f1846551cabc46dbe226886e5b59e6fcebad4d8'
+            # The dense estimator was qualified separately on odd-sized grids.
+            if relative == 'temporal/motion_estimate.spv':
+                expected = 'e3afadc44ddcad81ab322acf1bf862cfc296f9df243440b20b0f7f0a10627850'
             # Pre and post now accept a projected history. Validate those six
             # shared modules against the tested RDNA3 Ultra adapters separately.
             if relative.startswith('temporal/temporal_'):
