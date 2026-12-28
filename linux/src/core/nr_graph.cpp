@@ -6146,14 +6146,27 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         runner.run_graph(all, 1);
         runner.poison.clear();
         runner.poison_value = 0x3C3C3C3Cu;
-        std::vector<uint32_t> w(act_total / 4);
-        ctx.download(act, 0, w.data(), w.size() * 4);
+        // Each logical four-byte word can be written through the raw
+        // view or through two words of its FP16 twin. Read in bounded chunks.
+        std::vector<uint8_t> untouched(values_end / 4);
+        std::vector<uint32_t> scratch(1u << 18);
+        for(size_t first=0;first<untouched.size();) {
+            const size_t count=std::min(scratch.size()/2,untouched.size()-first);
+            ctx.download(act,first*4,scratch.data(),count*4);
+            for(size_t j=0;j<count;++j) untouched[first+j]=scratch[j]==0xA5A5A5A5u;
+#if NR_ARCH_RDNA3
+            ctx.download(act_e,first*8,scratch.data(),count*8);
+            for(size_t j=0;j<count;++j)
+                untouched[first+j] &= scratch[j*2]==0xA5A5A5A5u && scratch[j*2+1]==0xA5A5A5A5u;
+#endif
+            first+=count;
+        }
         if (!gaps.empty()) {
             const size_t gap = size_t(std::atoll(std::getenv("NR_ARENA_GAP")));
             for (size_t g = 0; g < gaps.size(); ++g) {
                 size_t hit = 0, last = 0;
                 for (size_t i = 0; i < gap / 4; ++i)
-                    if (w[gaps[g].second / 4 + i] != 0xA5A5A5A5u) { ++hit; last = i * 4 + 3; }
+                    if (!untouched.at(gaps[g].second / 4 + i)) { ++hit; last = i * 4 + 3; }
                 if (hit) std::printf("gap %zu after key %d (b%d/%d) written: %zu words, up to +%zu\n", g,
                                      gaps[g].first, gaps[g].first / 8, gaps[g].first % 8, hit, last);
             }
@@ -6164,7 +6177,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             const size_t o = voff.m.at(kv.first) / 4, n = kv.second / 4;
             size_t cnt = 0, first = n, last = 0, runs = 0; bool in = false;
             for (size_t i = 0; i < n; ++i) {
-                const bool u = w[o + i] == 0xA5A5A5A5u;
+                const bool u = untouched[o+i];
                 if (u) { ++cnt; first = std::min(first, i); last = i; if (!in) ++runs; }
                 in = u;
             }
