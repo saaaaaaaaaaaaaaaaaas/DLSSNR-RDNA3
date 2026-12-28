@@ -604,7 +604,7 @@ struct Runtime::Impl {
     bool reuse_owned{};
 #if NR_ARCH_RDNA3
     SeamlessHistory::Timeline release_timeline;
-    std::weak_ptr<SeamlessHistory::Scratch> interleaved_scratch;
+    std::weak_ptr<SeamlessHistory::Scratch> temporal_scratch;
     bool network_history_supported=false, fast_history_supported=false, fused_supported=false;
     std::filesystem::path seamless_shaders;
     std::shared_ptr<TemporalClock> seamless_clock;
@@ -3751,7 +3751,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if(!seamless->ctx) {
             seamless->create(s.ctx,impl_->seamless_shaders,s.tex_in,s.surf0,t.flow[0],t.depth,
                              c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,false,seamless->options,
-                             engine && engine->interleaved_slots>1 ? &impl_->interleaved_scratch : nullptr);
+                             &impl_->temporal_scratch);
             if(seamless->options&SeamlessHistory::fused) nr::logf("[nr] FusedHistory active");
             if(seamless->options&SeamlessHistory::fast)
                 nr::logf("[nr] NetworkHistoryFast active: reusing FP32 guide banks");

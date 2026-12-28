@@ -18,6 +18,25 @@ struct PairTest : Test {
         depth=ctx.image(W,H,VK_FORMAT_R32_SFLOAT,true);
     }
     ~PairTest(){for(auto* im:{&shown,&answer,&motion,&depth})ctx.destroy(*im);ctx.destroy();}
+    void shared_scratch(const char* shaders) {
+        std::weak_ptr<nr::SeamlessHistory::Scratch> pool;
+        nr::SeamlessHistory a,b;
+        a.create(ctx,shaders,shown,answer,motion,depth,1,false,50,false,0,&pool);
+        b.create(ctx,shaders,shown,answer,motion,depth,2,false,50,false,0,&pool);
+        assert(a.scratch==b.scratch && a.tone[0].handle!=b.tone[0].handle);
+        upload(0,0,true);
+        ctx.one_shot([&](VkCommandBuffer cmd) {
+            for(auto* h:{&a,&b}) {
+                auto p=push(*h,false);
+                h->project(cmd,p,true);
+                h->finish(cmd,p,true);
+            }
+        });
+        a.release();
+        assert(!pool.expired());
+        b.release();
+        assert(pool.expired());
+    }
     void upload(float shift,float velocity,bool flat=false) {
         for(unsigned y=0;y<H;y++) for(unsigned x=0;x<W;x++) {
             const unsigned i=y*W+x;const float u=float(x)-shift,v=float(y);
@@ -178,6 +197,8 @@ int main(int argc,char** argv) try {
     } catch(const std::runtime_error&) {}
     nr::TemporalSettings budget{};
     if(nr::temporal_history_bytes(budget,128,96)!=152ull*128*96) return 3;
+    if(nr::temporal_history_bytes(budget,1920,1080,3)!=392ull*1920*1080 ||
+       nr::temporal_history_bytes(budget,3840,2160,3)!=392ull*3840*2160) return 10;
     budget.motion_refinement=budget.multi_scale=budget.optical_flow_lite=true;
     if(nr::temporal_history_bytes(budget,129,97)!=160ull*129*97+120ull*65*49) return 4;
     budget.history_frames=1;budget.optical_flow_resolution=100;
@@ -190,9 +211,17 @@ int main(int argc,char** argv) try {
     float slow=history.release_step(100,timeline.logical);
     if(!(slow>.953f && slow<.955f)) return 8;
     float alpha=history.release_step(100,timeline.advance(now+std::chrono::seconds(5)));
-    if(!(alpha>0.31f && alpha<0.33f)) return 6;
+    if(!(alpha>.784f && alpha<.786f)) return 6;
+    auto previous=now-now;
+    for(int ms:{16,33,40,50,100,200,250,300,350,500,5000}) {
+        nr::SeamlessHistory::Timeline t;
+        t.advance(now);
+        auto step=t.advance(now+std::chrono::milliseconds(ms))-now;
+        if(step<previous || step>std::chrono::milliseconds(67)) return 9;
+        previous=step;
+    }
     history.idle_frames=4;history.release();
     if(history.idle_frames || history.release_step(100,now)!=0.f) return 7;
-    PairTest t;t.shadows(argv[1]);t.older(argv[1]);for(int r:{25,50,100})for(bool flat:{false,true})t.flow(argv[1],r,flat);
+    PairTest t;t.shared_scratch(argv[1]);t.shadows(argv[1]);t.older(argv[1]);for(int r:{25,50,100})for(bool flat:{false,true})t.flow(argv[1],r,flat);
     puts("Temporal pair / Optical Flow Lite checks passed");return 0;
 } catch(const std::exception& e){fprintf(stderr,"%s\n",e.what());return 1;}

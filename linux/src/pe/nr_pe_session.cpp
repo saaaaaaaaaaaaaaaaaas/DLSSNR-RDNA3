@@ -1409,13 +1409,20 @@ struct Session::Impl {
     // Never cleared, so the cache keeps one kind of runtime.
     bool reuse_want{}, build_reuse{};
     struct HistoryEstimate {
-        uint64_t parent, bytes;
-        uint32_t width, height;
+        TemporalSettings settings;
+        uint32_t slots, width, height;
         std::chrono::steady_clock::time_point seen;
     };
     std::map<uint64_t, HistoryEstimate> temporal_seen;
     uint32_t temporal_slots=1;
-    bool temporal_interleaved=false;
+    struct SlotScope {
+        Impl& owner;
+        uint32_t previous;
+        SlotScope(Impl& s, uint32_t count) : owner(s), previous(s.temporal_slots) {
+            owner.temporal_slots=std::max(1u,count);
+        }
+        ~SlotScope() { owner.temporal_slots=previous; }
+    };
     std::shared_ptr<TemporalClock> real_temporal_clock=std::make_shared<TemporalClock>();
     std::chrono::steady_clock::time_point reuse_logged{};
     int call_net{-1};   // Session::set_call_network
@@ -1829,7 +1836,10 @@ uint64_t Session::Impl::need_for(int net, uint32_t w, uint32_t h, bool* on_this_
     uint64_t history=0;
     const auto cutoff=std::chrono::steady_clock::now()-std::chrono::seconds(2);
     for(const auto& [id, entry]:temporal_seen)
-        if(entry.width==w && entry.height==h && entry.seen>=cutoff) history+=entry.bytes;
+        if(id==current_feature || (entry.width==w && entry.height==h && entry.seen>=cutoff)) {
+            // Reprice this parent at the proposed DRS extent, sharing four scratch images.
+            history+=temporal_history_bytes(entry.settings,w,h,entry.slots);
+        }
     const char* e = std::getenv("NR_ARENA_REUSE");
     if (e && *e && std::atoi(e) == 0) return history + table_need(net, w, h);
     const bool known = net >= 0 && net < nr::kNetworkChoices && measured[net].valid;
@@ -2410,19 +2420,11 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
     if(controls.reuse_every>=2) {
         auto settings=controls.temporal;
         settings.enabled=true;
-        const uint64_t bytes=temporal_history_bytes(settings,w,h);
-        const auto parent=current_feature || temporal_slots==1 ? current_feature : kUnnamedStack;
-        for(uint32_t k=0;k<temporal_slots;++k) {
-            const uint64_t shared=temporal_interleaved && k ? 32ull*w*h : 0;
-            temporal_seen[stack_feature(parent,k)]={current_feature,bytes-shared,w,h,last_call};
-        }
-    }
-    // Prune only stale slots of this parent. Updating in place avoids
-    // allocating map nodes on each recorded frame.
+        // Key by parent only. Synthetic pass ids can collide with legacy Present.
+        temporal_seen[current_feature]={settings,temporal_slots,w,h,last_call};
+    } else temporal_seen.erase(current_feature);
     for(auto i=temporal_seen.begin();i!=temporal_seen.end();) {
-        const auto& estimate=i->second;
-        if(estimate.seen<cutoff || (estimate.parent==current_feature &&
-           (controls.reuse_every<2 || estimate.seen!=last_call))) i=temporal_seen.erase(i);
+        if(i->second.seen<cutoff) i=temporal_seen.erase(i);
         else ++i;
     }
 #endif
@@ -4287,12 +4289,8 @@ bool Session::Impl::renodx_runtime(const Controls& controls, uint32_t w, uint32_
     // Enabled / Apply model do not apply.
     c->enabled = true;
     c->apply_model = true;
-    struct ResetSlots {
-        Impl& s;
-        ~ResetSlots() { s.temporal_slots=1; s.temporal_interleaved=false; }
-    } reset{*this};
-    temporal_interleaved=rs.passes_mode==1u && rs.fast_method==0u;
-    temporal_slots=temporal_interleaved ? std::clamp(rs.fast_interleaved_passes,2u,8u) : renodx::stack_passes(rs);
+    SlotScope slots(*this,rs.passes_mode==1u && rs.fast_method==0u ?
+                    std::clamp(rs.fast_interleaved_passes,2u,8u) : renodx::stack_passes(rs));
     const bool ok = ensure_runtime(*c, w, h, VK_FORMAT_R16G16B16A16_SFLOAT);
     if (ok && runtime) g_motion_without_depth_now = runtime->motion_without_depth() ? 1 : 0;
     return ok && runtime->takes_target(*c);   // the model not applied: the frame stays as it is
@@ -5597,6 +5595,10 @@ public:
         e.target = out;
         e.reset = c.reset;
         e.feature = Impl::stack_feature(feature_, c.pass + first_pass_);   // (the stacked arrangement's passes 2..: one on)
+        if (c.interleaved_slots) {
+            e.interleaved_slot = c.pass;
+            e.interleaved_slots = c.interleaved_slots;
+        }
         if (c.history) e.history = frame_of(c.history);   // Interleaved: the history it made for this pass (GENERAL)
         if (c.depth.h && c.depth.h != &engine_.depth) {   // peripheral compression: the packed guides at the model extent
             e.depth = frame_of(c.depth);
@@ -5791,6 +5793,7 @@ bool Session::Impl::wilsjo2_prepare(const Session::Wilsjo2Frame& wf, uint64_t fe
                             const VkFormat x = w2_work_format(handles.physical, f, &blit);
                             return x ? x : w2_storage_twin(f);
                         }();
+    SlotScope slots(*this,w2f::passes_requested(*wf.settings));
     return wilsjo2_runtime(controls, mw, mh, vf, net);
 }
 

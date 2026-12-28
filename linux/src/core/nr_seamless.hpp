@@ -83,10 +83,9 @@ struct SeamlessHistory {
             if(previous==Clock::time_point{}) logical=now;
             else {
                 double ms=std::chrono::duration<double,std::milli>(now-previous).count();
-                if(ms>250.) {
-                    const double t=std::min(1.,(ms-250.)/250.);
-                    ms+=(1000./60.-ms)*t*t*(3.-2.*t);
-                }
+                // Preserve normal frame times and approach 1/15 s monotonically.
+                constexpr double span=1000./15.-40.;
+                if(ms>40.) ms=40.-span*std::expm1(-(ms-40.)/span);
                 logical+=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double,std::milli>(ms));
             }
             previous=now;

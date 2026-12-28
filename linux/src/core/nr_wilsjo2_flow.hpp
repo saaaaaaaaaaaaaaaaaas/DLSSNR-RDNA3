@@ -35,6 +35,7 @@ struct Rect { uint32_t x = 0, y = 0, width = 0, height = 0; };
 
 // One network pass: its input and answer (the route's surfaces), the guides, the model's extent and controls.
 struct NetCall {
+    uint32_t interleaved_slots = 0;
     uint32_t pass = 0;
     Surf input, output, depth, motion;
     uint32_t width = 0, height = 0;
@@ -530,6 +531,7 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
         if (history) io.use(L.hist, Access::kWrite);
         NetCall c = tmpl;
         c.pass = k;
+        c.interleaved_slots = n;
         c.input = input;
         c.output = o.f_out;
         c.reset = reset;

@@ -60,8 +60,8 @@ struct TemporalSettings {
 };
 // One new SeamlessHistory, before image alignment and 1x1 placeholders.
 // Keep in sync with SeamlessHistory::create, including partial flow cells.
-inline uint64_t temporal_history_bytes(const TemporalSettings& t, uint32_t w, uint32_t h) {
-    if (!t.enabled) return 0;
+inline uint64_t temporal_history_bytes(const TemporalSettings& t, uint32_t w, uint32_t h, uint32_t slots=1) {
+    if (!t.enabled || !slots) return 0;
     const bool older = t.history_frames >= 2;
     const uint64_t pixels = uint64_t(w) * h;
     uint64_t bytes = pixels * (older ? 152 : t.optical_flow_lite ? 128 : 136);
@@ -72,7 +72,8 @@ inline uint64_t temporal_history_bytes(const TemporalSettings& t, uint32_t w, ui
         const uint32_t d = t.optical_flow_resolution <= 25 ? 4 : t.optical_flow_resolution <= 50 ? 2 : 1;
         bytes += 24ull * ((w+d-1)/d) * ((h+d-1)/d);
     }
-    return bytes;
+    // Four RGBA16F scratch images are shared by all slots in this runtime.
+    return bytes + (slots-1)*(bytes-32*pixels);
 }
 
 // Owned by the host session, shared by its cached runtimes. A resize/rebuild
