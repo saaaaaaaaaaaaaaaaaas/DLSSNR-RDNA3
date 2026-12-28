@@ -18,6 +18,34 @@ struct PairTest : Test {
         depth=ctx.image(W,H,VK_FORMAT_R32_SFLOAT,true);
     }
     ~PairTest(){for(auto* im:{&shown,&answer,&motion,&depth})ctx.destroy(*im);ctx.destroy();}
+    void dense_estimate(const char* shaders) {
+        constexpr unsigned w=(W+3)/4,h=(H+3)/4;
+        auto now=ctx.image(w,h,VK_FORMAT_R32_SFLOAT,false);
+        auto prev=ctx.image(w,h,VK_FORMAT_R32_SFLOAT,false);
+        std::vector<float> data(w*h),result(W*H*2);
+        for(unsigned i=0;i<w*h;++i) data[i]=float((i*71u+i*i*29u)%257u)/257.f;
+        ctx.upload(prev,data.data(),data.size()*4);
+        std::rotate(data.begin(),data.begin()+1,data.end());
+        ctx.upload(now,data.data(),data.size()*4);
+        nrvk::Kernel kernel;
+        struct Push { unsigned width,height,cw,ch,radius,first,last; float reject; } p{w,h,1,1,1,1,1,.5f};
+        kernel.create(ctx,std::string(shaders)+"/motion_estimate.spv",{},sizeof p,{&now,&prev,&motion,&motion});
+        auto run=[&] {
+            ctx.one_shot([&](VkCommandBuffer cmd){
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,kernel.pipeline);
+                vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,kernel.layout,0,1,&kernel.set,0,nullptr);
+                vkCmdPushConstants(cmd,kernel.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof p,&p);
+                vkCmdDispatch(cmd,(w+7)/8,(h+7)/8,1);
+            });
+            ctx.download(motion,result.data(),result.size()*4);
+        };
+        run();
+        for(unsigned y=16;y<H-16;++y) for(unsigned x=16;x<W-20;++x)
+            assert(std::abs(result[2*(y*W+x)]-4.f/W)<1e-6f);
+        p.first=2;run();
+        for(float v:result) assert(v==0.f);
+        kernel.destroy();ctx.destroy(now);ctx.destroy(prev);
+    }
     void shared_scratch(const char* shaders) {
         std::weak_ptr<nr::SeamlessHistory::Scratch> pool;
         nr::SeamlessHistory a,b;
@@ -171,6 +199,21 @@ struct PairTest : Test {
         for(unsigned y=8;y<H-8;y++)for(unsigned x=8;x<W-8;x++) {
             const unsigned i=4*(y*W+x);assert(std::abs(float(r[i])-(x-4)*.001f)<.0002f);assert(float(r[i+3])>.8f);
         }
+        // A closer occluder at t-1 hides the motion. Constant velocity
+        // predicts x-6, and an occluder at t-2 must reject that prediction.
+        std::vector<float> guide(W*H*4,.3f);
+        for(unsigned i=3;i<guide.size();i+=4) guide[i]=.5f;
+        ctx.upload(h.guide[h.current],guide.data(),guide.size()*4);
+        auto sample=[&]{
+            ctx.one_shot([&](VkCommandBuffer c){h.project(c,p,false);});
+            ctx.download(h.projected,r.data(),r.size()*2);
+            return float(r[4*(W*40+64)]);
+        };
+        assert(std::abs(sample()-.058f)<.0002f);
+        ctx.upload(h.guide[(h.current+2)%3],guide.data(),guide.size()*4);
+        assert(sample()==0.f);
+        for(unsigned i=3;i<guide.size();i+=4) guide[i]=.7f;
+        for(auto k:{h.current,(h.current+2)%3}) ctx.upload(h.guide[k],guide.data(),guide.size()*4);
         // With two trusted but different detail samples, blend within their range.
         for(unsigned i=3;i<r.size();i+=4) {r[i-3]=.04f;r[i]=1;}
         ctx.upload(h.residual[h.lighting_bank()],r.data(),r.size()*2);p.options=16;
@@ -222,6 +265,6 @@ int main(int argc,char** argv) try {
     }
     history.idle_frames=4;history.release();
     if(history.idle_frames || history.release_step(100,now)!=0.f) return 7;
-    PairTest t;t.shared_scratch(argv[1]);t.shadows(argv[1]);t.older(argv[1]);for(int r:{25,50,100})for(bool flat:{false,true})t.flow(argv[1],r,flat);
+    PairTest t;t.dense_estimate(argv[1]);t.shared_scratch(argv[1]);t.shadows(argv[1]);t.older(argv[1]);for(int r:{25,50,100})for(bool flat:{false,true})t.flow(argv[1],r,flat);
     puts("Temporal pair / Optical Flow Lite checks passed");return 0;
 } catch(const std::exception& e){fprintf(stderr,"%s\n",e.what());return 1;}

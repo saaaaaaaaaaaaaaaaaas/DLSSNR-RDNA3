@@ -352,6 +352,7 @@ struct Temporal {
     // frame, never cleared by `reset` - reset suppresses consumption, it does
     // not un-write the history buffer.
     bool latch{};
+    bool estimator_ready{};
     // The pre block's noise seed for the next frame: frames since the first one
     // or the last reset (FeatureState::seed per feature).
     uint32_t seed{};
@@ -2054,11 +2055,9 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         t.original_post = &s.kern.at("fswinimagepost32");
         t.lw[0] = (mw + kTemporalBase - 1) / kTemporalBase;
         t.lh[0] = (mh + kTemporalBase - 1) / kTemporalBase;
-#if NR_ARCH_RDNA3
-        // Thin objects need their own vector, not a bilinear mixture of the
-        // foreground and background. Only the new temporal path pays for this.
-        if (config.reuse) { t.lw[0]=mw; t.lh[0]=mh; }
-#endif
+        // Keep the estimator on its 4x4 luma grid. Only the shared output
+        // needs full resolution to preserve engine vectors on thin geometry.
+        const bool dense_motion = NR_ARCH_RDNA3 && config.reuse;
         for (unsigned k = 1; k < kTemporalLevels; ++k) {
             t.lw[k] = (t.lw[k - 1] + 1) / 2;
             t.lh[k] = (t.lh[k - 1] + 1) / 2;
@@ -2069,7 +2068,7 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         // level 0 with the sampled usage too: flow0_sampled reads it through a sampler (the temporal pre and post
         // kernels). The image itself stays a storage image to the kernels that write it (no sampler of its own).
         for (unsigned k = 0; k < kTemporalLevels; ++k) {
-            t.flow[k] = s.ctx.image(t.lw[k], t.lh[k], VK_FORMAT_R32G32_SFLOAT, k == 0, k != 0);
+            t.flow[k] = s.ctx.image(!k && dense_motion ? mw : t.lw[k], !k && dense_motion ? mh : t.lh[k], VK_FORMAT_R32G32_SFLOAT, k == 0, k != 0);
             if (k == 0) {   // in GENERAL like the others (a sampled image settles in SHADER_READ_ONLY_OPTIMAL)
                 vkDestroySampler(s.ctx.device, t.flow[k].sampler, nullptr);
                 t.flow[k].sampler = VK_NULL_HANDLE;
@@ -2684,6 +2683,7 @@ bool Runtime::carry_history(VkCommandBuffer cmd, const Runtime& from, uint64_t f
                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0);
         fs.cleared = true;
         fs.latch = true;
+        fs.estimated_previous = false; // DRS carried network history only
         fs.seed = fit->second.seed;
         fs.parity = fit->second.parity;
         fs.input = fit->second.input;
@@ -2722,6 +2722,7 @@ bool Runtime::carry_history(VkCommandBuffer cmd, const Runtime& from, uint64_t f
     if (!bound) fs.cleared = true;
     // The feature goes on as it was: history consumed, the noise counter where it was.
     fs.latch = true;
+    fs.estimated_previous = false; // DRS carried network history only
     fs.seed = fit->second.seed;
     fs.parity = fit->second.parity;
     fs.input = fit->second.input;
@@ -3126,7 +3127,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
     impl_->check_read();
     if (engine && temporal)
         impl_->incheck.begin(s.ctx, cmd, frame, *engine, temporal->feature, impl_->recordings,
-                             impl_->temporal.lw[0], impl_->temporal.lh[0], impl_->mw, impl_->mh);
+                             impl_->temporal.flow[0].w, impl_->temporal.flow[0].h, impl_->mw, impl_->mh);
     // The network extent: the frame's.
     const uint32_t nw = impl_->mw, nh = impl_->mh;
     const uint32_t passes = 1;
@@ -3451,7 +3452,8 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         }
 #endif
         gate = history_open && (!reuse_after_skip || bridge);
-        flow_open = history_open;
+        flow_open = history_open && (engine || (fs ? fs->estimated_previous : t.estimator_ready));
+        gate = gate && flow_open;
         previous = input;
         // The pre block's noise seed, the DLL's rule: a counter in the pre node
         // (+0xc8) handed to the kernel and then incremented (0x180060f44), zeroed
@@ -3486,7 +3488,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             mv.srcOffsets[0] = {int32_t(engine->motion_x), int32_t(engine->motion_y), 0};
             mv.srcOffsets[1] = {int32_t(engine->motion_x + engine->motion.width),
                                 int32_t(engine->motion_y + engine->motion.height), 1};
-            mv.dstOffsets[1] = {int32_t(t.lw[0]), int32_t(t.lh[0]), 1};
+            mv.dstOffsets[1] = {int32_t(t.flow[0].w), int32_t(t.flow[0].h), 1};
             nrvk::blit(s.ctx.physical, s.ctx.device, cmd, engine->motion.image, engine->motion.format,
                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.flow[0].handle, t.flow[0].format, VK_IMAGE_LAYOUT_GENERAL,
                        1, &mv, NR_ARCH_RDNA3 && reuse_frame && c.temporal.native_motion_sampling
@@ -3569,7 +3571,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             }
         }
         if (fs && !engine) {
-            gate = gate && fs->estimated_previous;
+            // The estimator can remain valid while learned history is gated off.
             for (unsigned k = 0; k < kTemporalLevels; ++k) {
                 auto& l = fs->estimator_luma[k];
                 if (l.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
@@ -3577,8 +3579,8 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
                             VK_ACCESS_TRANSFER_WRITE_BIT);
                     l.layout = VK_IMAGE_LAYOUT_GENERAL;
-                    gate = false;
-                } else if (gate) copy_general(l, t.luma[p ^ 1u][k]);
+                    gate = flow_open = false;
+                } else if (flow_open) copy_general(l, t.luma[p ^ 1u][k]);
             }
         }
         for (unsigned k = 0; !engine && k < kTemporalLevels; ++k) {
@@ -3590,12 +3592,13 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         }
         // The estimator's flow also runs on the network frame after skipped ones, whose history gate is closed:
         // the motion of that frame is what the gate reads next.
-        if (flow_open && !engine) {
-            for (int k = int(kTemporalLevels) - 1; k >= 0; --k) {
+        if (!engine) {
+            // first=2 clears only the final field without reading any stale inputs.
+            for (int k = flow_open ? int(kTemporalLevels) - 1 : 0; k >= 0; --k) {
                 const bool first = unsigned(k) == kTemporalLevels - 1, last = k == 0;
                 Temporal::FlowPush fp{t.lw[k], t.lh[k],
                                       first ? 1u : t.lw[k+1], first ? 1u : t.lh[k+1],
-                                      kTemporalRadius[k], first ? 1u : 0u, last ? 1u : 0u,
+                                      kTemporalRadius[k], !flow_open ? 2u : first ? 1u : 0u, last ? 1u : 0u,
                                       kTemporalReject};
                 dispatch(cmd, t.flow_kernel[p][k], (t.lw[k]+7)/8, (t.lh[k]+7)/8, 1, &fp, sizeof fp);
                 compute_barrier(cmd);
@@ -3604,6 +3607,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if (fs && !engine)
             for (unsigned k = 0; k < kTemporalLevels; ++k) copy_general(t.luma[p][k], fs->estimator_luma[k]);
         if (fs) fs->estimated_previous = !engine;
+        t.estimator_ready = !fs && !engine;
         // Skip both parameter uploads on reconstruction-only frames unless a
         // caller consumes the post-weight update independently of inference.
         if (!NR_ARCH_RDNA3 || !reuse_skip || impl_->weight_hook) {

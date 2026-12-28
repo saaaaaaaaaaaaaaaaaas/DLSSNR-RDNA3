@@ -469,8 +469,12 @@ void main() {
         vec4 old=imageLoad(projected,p);
         if(pc.valid!=0u&&old.a>0.05) {
             vec3 lo=detail,hi=detail;
+            float center_depth=depth_at(p);
             for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
-                ivec2 t=bounded(p+ivec2(x,y));vec3 d=imageLoad(answer,t).rgb-lit_color(color_at(t),a.rgb);
+                if(x==0 && y==0) continue;
+                ivec2 t=bounded(p+ivec2(x,y));
+                if(depth_weight(center_depth,depth_at(t))<.25) continue;
+                vec3 d=imageLoad(answer,t).rgb-lit_color(color_at(t),a.rgb);
                 lo=min(lo,d);hi=max(hi,d);
             }
             float response=max(smoothstep(0.15,0.8,input_change(p,src.rgb)),smoothstep(2,8,length(vector_at(p))));

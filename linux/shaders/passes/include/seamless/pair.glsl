@@ -13,13 +13,13 @@ Projection gather_history(sampler2D r, sampler2D g, sampler2D low,
         vec4 guide=texelFetch(g,t,0);
         float depth_match=depth_weight(d,guide.a);
         if(!(depth_match>0.)) continue;
-        vec4 e=texelFetch(r,t,0),l=texelFetch(low,t,0);
-        vec4 target=texelFetch(a,t,0),stats=texelFetch(h,t,0);
         float color=color_weight(c,guide.rgb);
         if(stable_option(DARK_CONFIDENCE) && color<1. && w>0.)
             color=max(color,shadow_trust(ivec2(gl_GlobalInvocationID.xy),c,guide.rgb));
         w*=depth_match*color;
         if(!(w>0)) continue; // zero times NaN is not a rejected sample
+        vec4 e=texelFetch(r,t,0),l=texelFetch(low,t,0);
+        vec4 target=texelFetch(a,t,0),stats=texelFetch(h,t,0);
         if(pc.age!=0u && reject_shadow(c,guide.rgb,l.rgb,e.rgb)) continue;
         float bias=exposure_floor(c,guide.rgb);
         float change=abs(log2((luma(c)+bias)/(luma(guide.rgb)+bias)));
@@ -56,7 +56,13 @@ bool older_coordinate(vec2 q,vec3 c,float d,out vec2 oldq) {
     ivec2 t=bounded(ivec2(round(q)));
     vec4 g=texelFetch(previous_guide,t,0);vec2 mv=texelFetch(previous_motion,t,0).xy;
     if(any(isnan(mv))||any(isinf(mv))) return false;
-    if(depth_weight(d,g.a)*color_weight(c,g.rgb)<0.25) return false;
+    if(depth_weight(d,g.a)*color_weight(c,g.rgb)<0.25) {
+        // A closer t-1 surface hides the background motion. Predict its
+        // coordinate only; gather_history still validates the t-2 surface.
+        if(pc.has_depth==0u || !(pc.reversed_z!=0u ? g.a>d : g.a<d)) return false;
+        oldq=q+(q-vec2(gl_GlobalInvocationID.xy));
+        return inside(oldq);
+    }
     oldq=q+mv;return inside(oldq);
 }
 // At t+2 the receding side can have no t or t+1 history along background
@@ -174,7 +180,8 @@ void reproject(ivec2 p) {
     }
     // A hole has no valid pulse statistics. Pass the lighting candidate to
     // the fill stage in that unused slot without giving it history confidence.
-    if(latest.tone.a<.05) {
+    // Compare in storage precision, exactly as the fill pass sees confidence.
+    if(unpackHalf2x16(packHalf2x16(vec2(latest.tone.a,0))).x<.05) {
         latest.stats=vec4(0);
         if(pc.age==2u && pc.older_valid!=0u && enabled(PROTECT) &&
            pc.has_depth!=0u && pc.depth_tolerance>0. && pc.fill!=0u)

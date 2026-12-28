@@ -81,9 +81,24 @@ float patch_sad(ivec2 base, ivec2 offset) {
     return sad * kPatchNorm;
 }
 
+// Dense Temporal output shares its grid with native engine motion.
+// Each estimator cell owns the corresponding (possibly partial) 4x4 block.
+void store_motion(ivec2 p,vec2 value) {
+    ivec2 size=imageSize(flow_out);
+    if(pc.last==0u || all(equal(size,ivec2(pc.level_w,pc.level_h)))) {
+        imageStore(flow_out,p,vec4(value,0,0));
+        return;
+    }
+    for(int y=0;y<4;y++) for(int x=0;x<4;x++) {
+        ivec2 dst=p*4+ivec2(x,y);
+        if(all(lessThan(dst,size))) imageStore(flow_out,dst,vec4(value,0,0));
+    }
+}
 void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (p.x >= int(pc.level_w) || p.y >= int(pc.level_h)) return;
+
+    if(pc.first==2u) {store_motion(p,vec2(0));return;}
 
     // Candidates, in this level's texels. The coarser level's vectors are in
     // its own texels and this level has twice its resolution, hence the 2.
@@ -114,10 +129,11 @@ void main() {
     // Integer search around the winner. The candidate stage has already put us
     // in the right basin, so this radius stays small at every level except the
     // first, where there is nothing to inherit.
+    const ivec2 search_center = best; // Keep the window fixed when a better match is found.
     for (int dy = -pc.radius; dy <= pc.radius; ++dy)
         for (int dx = -pc.radius; dx <= pc.radius; ++dx) {
             if (dx == 0 && dy == 0) continue;
-            const ivec2 o = best + ivec2(dx, dy);
+            const ivec2 o = search_center + ivec2(dx, dy);
             const float s = patch_sad(p, o);
             if (s < best_sad) { best_sad = s; best = o; }
         }
@@ -178,7 +194,9 @@ void main() {
 
         // Normalized backward motion: this level's texels over this level's
         // extent is the same fraction of the frame as mip-0 texels over mip 0.
-        result /= vec2(pc.level_w, pc.level_h);
+        ivec2 size=imageSize(flow_out);
+        result *= all(equal(size,ivec2(pc.level_w,pc.level_h))) ? vec2(1) : vec2(4);
+        result /= vec2(size);
     }
-    imageStore(flow_out, p, vec4(result, 0.0, 0.0));
+    store_motion(p,result);
 }

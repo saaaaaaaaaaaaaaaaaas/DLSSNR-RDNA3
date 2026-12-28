@@ -55,7 +55,8 @@ struct QualityTest: Test {
         }
         upload();ctx.upload(answer,target.data(),target.size()*4);frame(hist,flags,0);
         if(effect==1) {
-            z[center]=.5f;upload();frame(hist,flags,1,false,0,true);
+            // A farther mismatch cannot use the foreground occlusion fallback.
+            z[center]=.99f;upload();frame(hist,flags,1,false,0,true);
             z[center]=.9f;
         }
         if(effect==4) src[4*center]=.013f;
