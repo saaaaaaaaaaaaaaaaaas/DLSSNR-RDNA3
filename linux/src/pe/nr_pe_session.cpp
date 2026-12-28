@@ -1204,7 +1204,7 @@ struct Session::Impl {
     template <class S, class Equal>
     frame_reuse::Stage* reuse_stage_for(VkCommandBuffer cmd, ReuseFields<S>& e, const renodx::StageFrame& sf, const S& rs,
                                         bool neutral, const char* blocked, bool scrgb, Equal equal, bool kernel=false);
-    bool renodx_runtime(const Controls& controls, uint32_t w, uint32_t h, Controls* c);
+    bool renodx_runtime(const Controls& controls, uint32_t w, uint32_t h, const renodx::Settings& rs, Controls* c);
     void renodx_ordinary_extent(uint64_t feature, uint32_t w, uint32_t h, uint32_t guide_w, uint32_t guide_h,
                                 const renodx::Settings& settings, uint32_t* nw, uint32_t* nh);
     void renodx_extent(uint64_t feature, uint32_t w, uint32_t h, uint32_t guide_w, uint32_t guide_h,
@@ -1408,8 +1408,14 @@ struct Session::Impl {
     // Controls::reuse_every was asked for once: from then on every runtime is built able to reuse the network's edit.
     // Never cleared, so the cache keeps one kind of runtime.
     bool reuse_want{}, build_reuse{};
-    TemporalSettings temporal_budget{false};
-    std::map<uint64_t, std::chrono::steady_clock::time_point> temporal_seen;
+    struct HistoryEstimate {
+        uint64_t parent, bytes;
+        uint32_t width, height;
+        std::chrono::steady_clock::time_point seen;
+    };
+    std::map<uint64_t, HistoryEstimate> temporal_seen;
+    uint32_t temporal_slots=1;
+    bool temporal_interleaved=false;
     std::shared_ptr<TemporalClock> real_temporal_clock=std::make_shared<TemporalClock>();
     std::chrono::steady_clock::time_point reuse_logged{};
     int call_net{-1};   // Session::set_call_network
@@ -1819,19 +1825,11 @@ double Session::Impl::guess_px(uint32_t w, uint32_t h) const {
 // (fits_in_memory). `on_this_gpu`: this network's own measurement on this GPU was used.
 uint64_t Session::Impl::need_for(int net, uint32_t w, uint32_t h, bool* on_this_gpu) const {
     if (on_this_gpu) *on_this_gpu = false;
-    // Estimate a fresh runtime. Existing runtimes already consume heap budget.
-    // Reserve one history per recently active feature sharing this extent.
-    uint64_t history = temporal_history_bytes(temporal_budget, w, h);
-    if (history) {
-        const auto cutoff = std::chrono::steady_clock::now() - std::chrono::seconds(2);
-        unsigned count = 1;
-        for (const auto& [id, seen] : temporal_seen) {
-            if (id == current_feature || seen < cutoff) continue;
-            const auto it = feature_extent.find(id);
-            if (it != feature_extent.end() && it->second == std::make_pair(w, h)) ++count;
-        }
-        history *= count;
-    }
+    // An active parent may own multiple independent pass histories.
+    uint64_t history=0;
+    const auto cutoff=std::chrono::steady_clock::now()-std::chrono::seconds(2);
+    for(const auto& [id, entry]:temporal_seen)
+        if(entry.width==w && entry.height==h && entry.seen>=cutoff) history+=entry.bytes;
     const char* e = std::getenv("NR_ARENA_REUSE");
     if (e && *e && std::atoi(e) == 0) return history + table_need(net, w, h);
     const bool known = net >= 0 && net < nr::kNetworkChoices && measured[net].valid;
@@ -2408,12 +2406,25 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
 #if NR_ARCH_RDNA3
     // Lazy Temporal images are absent from the initial build ledger. Reserve
     // the base image footprint at actual NR extent (before alignment).
-    temporal_budget = controls.temporal;
-    temporal_budget.enabled = controls.reuse_every >= 2;
-    if (temporal_budget.enabled) {
-        temporal_seen[current_feature] = last_call;
-        if (temporal_seen.size() > 64) temporal_seen.erase(temporal_seen.begin());
-    } else temporal_seen.clear();
+    const auto cutoff=last_call-std::chrono::seconds(2);
+    if(controls.reuse_every>=2) {
+        auto settings=controls.temporal;
+        settings.enabled=true;
+        const uint64_t bytes=temporal_history_bytes(settings,w,h);
+        const auto parent=current_feature || temporal_slots==1 ? current_feature : kUnnamedStack;
+        for(uint32_t k=0;k<temporal_slots;++k) {
+            const uint64_t shared=temporal_interleaved && k ? 32ull*w*h : 0;
+            temporal_seen[stack_feature(parent,k)]={current_feature,bytes-shared,w,h,last_call};
+        }
+    }
+    // Prune only stale slots of this parent. Updating in place avoids
+    // allocating map nodes on each recorded frame.
+    for(auto i=temporal_seen.begin();i!=temporal_seen.end();) {
+        const auto& estimate=i->second;
+        if(estimate.seen<cutoff || (estimate.parent==current_feature &&
+           (controls.reuse_every<2 || estimate.seen!=last_call))) i=temporal_seen.erase(i);
+        else ++i;
+    }
 #endif
     if (controls.reuse_every >= 2 && !reuse_want) {
         reuse_want = true;
@@ -4266,7 +4277,7 @@ bool Session::run_after(ID3D12Device* device, ID3D12GraphicsCommandList* list,
 // The RenoDX-style option, shared by every route: the network at the frame's extent on RenoDX's proxy
 // (RGBA16F, the DLL's own composition), ready or building in the background.
 std::atomic<int> g_motion_without_depth_now{-1};
-bool Session::Impl::renodx_runtime(const Controls& controls, uint32_t w, uint32_t h, Controls* c) {
+bool Session::Impl::renodx_runtime(const Controls& controls, uint32_t w, uint32_t h, const renodx::Settings& rs, Controls* c) {
     // The network sees RenoDX's proxy and answers into the stage's own image, one pass: what RenoDX's
     // feature 18 evaluate is. Preprocess runs inside RenoDX's processing (RenoDXFrame::preprocess), not here.
     *c = controls;
@@ -4276,6 +4287,12 @@ bool Session::Impl::renodx_runtime(const Controls& controls, uint32_t w, uint32_
     // Enabled / Apply model do not apply.
     c->enabled = true;
     c->apply_model = true;
+    struct ResetSlots {
+        Impl& s;
+        ~ResetSlots() { s.temporal_slots=1; s.temporal_interleaved=false; }
+    } reset{*this};
+    temporal_interleaved=rs.passes_mode==1u && rs.fast_method==0u;
+    temporal_slots=temporal_interleaved ? std::clamp(rs.fast_interleaved_passes,2u,8u) : renodx::stack_passes(rs);
     const bool ok = ensure_runtime(*c, w, h, VK_FORMAT_R16G16B16A16_SFLOAT);
     if (ok && runtime) g_motion_without_depth_now = runtime->motion_without_depth() ? 1 : 0;
     return ok && runtime->takes_target(*c);   // the model not applied: the frame stays as it is
@@ -6283,7 +6300,7 @@ bool Session::run_renodx(ID3D12Device* device, ID3D12GraphicsCommandList* list,
     Controls c;
     // NR off (NeuralUplift): the stage copies the frame through and never asks for the network - none is made or
     // kept in use for it, so [Network] Residency sees NR off
-    if (rf.settings.nr_enabled && !s.renodx_runtime(controls, nw, nh, &c)) return false;
+    if (rf.settings.nr_enabled && !s.renodx_runtime(controls, nw, nh, rf.settings, &c)) return false;
     renodx::Stage* stage = s.renodx_stage(resources.feature, w, h, nw, nh, target.format, rf, motion_vk.width, motion_vk.height);
     if (!stage) return false;
     ColourFrame colour{}, out{};
@@ -6606,7 +6623,7 @@ bool Session::run_d3d11(const D3D11Frame& frame, const Controls& controls) {
         const auto mv = frame.motion ? d3d11_image(frame.motion, frame.device) : decltype(d3d11_image(frame.motion, frame.device)){};
         uint32_t nw = target.width, nh = target.height;
         s.renodx_extent(frame.feature, target.width, target.height, mv.width, mv.height, frame.renodx->settings, &nw, &nh);
-        if (frame.renodx->settings.nr_enabled && !s.renodx_runtime(controls, nw, nh, &renodx_controls)) return false;
+        if (frame.renodx->settings.nr_enabled && !s.renodx_runtime(controls, nw, nh, frame.renodx->settings, &renodx_controls)) return false;
         if (!(renodx_stage = s.renodx_stage(frame.feature, target.width, target.height, nw, nh, target.format, *frame.renodx,
                                             mv.width, mv.height)))
             return false;
@@ -7162,7 +7179,7 @@ VkImage Session::run_vulkan(const DeviceHandles& handles, VkCommandBuffer cmd,
                         frame.motion_subrect.width ? frame.motion_subrect.width : frame.motion_width,
                         frame.motion_subrect.height ? frame.motion_subrect.height : frame.motion_height,
                         frame.renodx->settings, &nw, &nh);
-        if (frame.renodx->settings.nr_enabled && !s.renodx_runtime(controls, nw, nh, &renodx_controls))
+        if (frame.renodx->settings.nr_enabled && !s.renodx_runtime(controls, nw, nh, frame.renodx->settings, &renodx_controls))
             return VK_NULL_HANDLE;
         if (!(renodx_stage = s.renodx_stage(frame.feature, frame.width, frame.height, nw, nh, frame.colour_format,
                                             *frame.renodx, frame.motion_width, frame.motion_height)))

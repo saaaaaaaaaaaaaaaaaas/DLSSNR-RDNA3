@@ -603,6 +603,8 @@ struct Runtime::Impl {
     uint64_t reuse_feature{};       // the feature that owns the stored edit
     bool reuse_owned{};
 #if NR_ARCH_RDNA3
+    SeamlessHistory::Timeline release_timeline;
+    std::weak_ptr<SeamlessHistory::Scratch> interleaved_scratch;
     bool network_history_supported=false, fast_history_supported=false, fused_supported=false;
     std::filesystem::path seamless_shaders;
     std::shared_ptr<TemporalClock> seamless_clock;
@@ -3748,7 +3750,8 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
     if(seamless) {
         if(!seamless->ctx) {
             seamless->create(s.ctx,impl_->seamless_shaders,s.tex_in,s.surf0,t.flow[0],t.depth,
-                             c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,false,seamless->options);
+                             c.temporal.history_frames,c.temporal.optical_flow_lite,c.temporal.optical_flow_resolution,false,seamless->options,
+                             engine && engine->interleaved_slots>1 ? &impl_->interleaved_scratch : nullptr);
             if(seamless->options&SeamlessHistory::fused) nr::logf("[nr] FusedHistory active");
             if(seamless->options&SeamlessHistory::fast)
                 nr::logf("[nr] NetworkHistoryFast active: reusing FP32 guide banks");
@@ -3761,7 +3764,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             uint32_t(game_depth && !impl_->depth_unread),uint32_t(engine && engine->depth_inverted),
             uint32_t(c.temporal.hole_fill),uint32_t(c.temporal.confidence),uint32_t(impl_->round_u8),reconstruction_phase};
         seamless_push.options=seamless->options;
-        seamless_push.release_alpha=seamless->release_step(c.temporal.release_ms, SeamlessHistory::Clock::now());
+        seamless_push.release_alpha=seamless->release_step(c.temporal.release_ms, impl_->release_timeline.advance(SeamlessHistory::Clock::now()));
         if (!seamless->have && (c.temporal.force_depth_capture || c.temporal.native_depth_selection))
             nr::logf("[nr] Temporal depth available=%u selection=%u", seamless_push.has_depth,
                      unsigned(seamless_push.has_depth && (seamless->options & SeamlessHistory::native_depth)));

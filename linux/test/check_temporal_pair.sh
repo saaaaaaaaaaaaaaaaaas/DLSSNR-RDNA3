@@ -7,6 +7,7 @@ mkdir -p "$out/runtime"
 glslang=${NR_GLSLANG:-toolchain/glslang/bin/glslang}
 "$glslang" -V --target-env vulkan1.3 linux/shaders/passes/runtime_seamless.comp -o "$out/runtime/runtime_seamless.spv"
 "$glslang" -V --target-env vulkan1.3 -DNR_TEMPORAL_PAIR=1 linux/shaders/passes/runtime_seamless.comp -o "$out/runtime/runtime_seamless_pair.spv"
+"$glslang" -V --target-env vulkan1.3 -DNR_TEMPORAL_PAIR=1 -DNR_FUSED_HISTORY=1 linux/shaders/passes/runtime_seamless.comp -o "$out/runtime/runtime_seamless_fused.spv"
 "$glslang" -V --target-env vulkan1.3 linux/shaders/passes/runtime_flow_lite.comp -o "$out/runtime/runtime_flow_lite.spv"
 for shader in "$out/runtime/"*.spv; do spirv-val --target-env vulkan1.3 "$shader"; done
 for fixture in temporal_pair residual_stability temporal_quality; do

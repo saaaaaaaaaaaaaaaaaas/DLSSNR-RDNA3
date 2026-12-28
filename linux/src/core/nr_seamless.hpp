@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <array>
 #include <map>
+#include <memory>
 #include <tuple>
 #include <cstring>
 #include <chrono>
@@ -13,6 +14,15 @@ namespace nr {
 // Each feature owns its causal history ring. No host-visible buffer, private queue or
 // completion wait. The owning Runtime already serializes its command buffers.
 struct SeamlessHistory {
+    // The host serializes the scratch arena of a Runtime, including
+    // successive Interleaved slots. Keep scratch alive through retirement
+    // of the last descriptor set referring to it, even across slot resets.
+    struct Scratch {
+        nrvk::Context* ctx{};
+        nrvk::Context::Image images[4]{};
+        ~Scratch() { if(ctx) for(auto& im:images) ctx->destroy(im); }
+    };
+    std::shared_ptr<Scratch> scratch;
     nrvk::Context* ctx{};
     nrvk::Context::Image residual[2]{}, guide[3]{}, projected{};
     nrvk::Context::Image tone[2]{}, target[2]{}, statistics[2]{};
@@ -65,15 +75,30 @@ struct SeamlessHistory {
     std::array<float,7> settings{};
     TemporalCadence cadence;
     using Clock = std::chrono::steady_clock;
+    // A runtime records each real frame, but a slot may run only every
+    // eighth frame. Remove pauses from the shared clock before timing slots.
+    struct Timeline {
+        Clock::time_point previous{}, logical{};
+        Clock::time_point advance(Clock::time_point now) {
+            if(previous==Clock::time_point{}) logical=now;
+            else {
+                double ms=std::chrono::duration<double,std::milli>(now-previous).count();
+                if(ms>250.) {
+                    const double t=std::min(1.,(ms-250.)/250.);
+                    ms+=(1000./60.-ms)*t*t*(3.-2.*t);
+                }
+                logical+=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double,std::milli>(ms));
+            }
+            previous=now;
+            return logical;
+        }
+    };
     Clock::time_point last_real{};
     float release_step(int ms, Clock::time_point now) {
         const auto previous = last_real;
         last_real = now;
         if (ms <= 0 || previous == Clock::time_point{}) return 0.f;
         double dt = std::chrono::duration<double, std::milli>(now - previous).count();
-        // A stall is not a sequence of observed lighting changes. Resume
-        // with one nominal frame, keeping the actual delta at normal rates.
-        if (dt > 100.) dt = 1000. / 60.;
         return float(-std::expm1(-2.302585092994046 * std::max(0.001, dt) / ms));
     }
     struct Push {
@@ -104,16 +129,25 @@ struct SeamlessHistory {
     }
     static void check_extension(const std::filesystem::path& path,uint32_t binding,uint32_t offset) {
         const auto code=nrvk::read_spirv(path.string());
-        bool fields=false;
+        uint64_t seen = 0;
+        const uint64_t required = (uint64_t(1) << (binding+1)) - 1;
         uint32_t offsets=0;
         for(size_t i=5;i<code.size();) {
             const uint32_t n=code[i]>>16,op=code[i]&0xffffu;
             if(!n||i+n>code.size()) break;
-            if(op==71&&n==4&&code[i+2]==33&&code[i+3]==binding) fields=true;
+            if(op==71&&n==4&&code[i+2]==33) {
+                const auto b=code[i+3];
+                if(b>binding || (seen & (uint64_t(1)<<b)))
+                    throw std::runtime_error("Unexpected Temporal binding: "+path.string());
+                seen |= uint64_t(1)<<b;
+            }
+            if(op==71&&n==4&&code[i+2]==34&&code[i+3]!=0)
+                throw std::runtime_error("Unexpected Temporal descriptor set: "+path.string());
             if(op==72&&n==5&&code[i+3]==35&&code[i+4]<128&&code[i+4]%4==0)
                 offsets|=1u<<(code[i+4]/4);
             i+=n;
         }
+        const bool fields=seen==required;
         auto has=[&](unsigned byte){return (offsets & (1u<<(byte/4)))!=0;};
         if(binding==23) {
             if(!fields||!has(56)||!has(60)||!has(64)||!has(68))
@@ -130,7 +164,7 @@ struct SeamlessHistory {
     void create(nrvk::Context& c, const std::filesystem::path& shaders,
                 nrvk::Context::Image& shown, nrvk::Context::Image& answer,
                 nrvk::Context::Image& motion, nrvk::Context::Image& depth,
-                int histories=1,bool flow=false,int resolution=50,bool phase=false,uint32_t flags=0) {
+                int histories=1,bool flow=false,int resolution=50,bool phase=false,uint32_t flags=0, std::weak_ptr<Scratch>* pool=nullptr) {
         allocations=flags&(refine|global|multiscale|network|fast|fused);
         track_phases=phase;
         check_shader(shaders/"runtime_seamless.spv");
@@ -202,14 +236,24 @@ struct SeamlessHistory {
                     c.transition(engine_motion,VK_IMAGE_LAYOUT_GENERAL);
                 }
             }
-            projected=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,false);
-            c.transition(projected,VK_IMAGE_LAYOUT_GENERAL);
-            for(auto* field : {&projected_tone,&projected_target,&projected_statistics,&fresh_gain}) {
-                if(pair && field==&projected_target) continue;
-                const bool sampled=field==&fresh_gain && (flags&fused);
-                *field=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,sampled,false);
-                if(sampled) {vkDestroySampler(c.device,field->sampler,nullptr);field->sampler=VK_NULL_HANDLE;}
-                c.transition(*field,VK_IMAGE_LAYOUT_GENERAL);
+            if(pool) scratch=pool->lock();
+            if(!scratch) {
+                scratch=std::make_shared<Scratch>();
+                scratch->ctx=&c;
+                for(auto& im:scratch->images) {
+                    // Fresh gain can also be sampled by fused history.
+                    const bool sampled=&im==&scratch->images[3];
+                    im=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,sampled,false);
+                    if(sampled) { vkDestroySampler(c.device,im.sampler,nullptr); im.sampler=VK_NULL_HANDLE; }
+                    c.transition(im,VK_IMAGE_LAYOUT_GENERAL);
+                }
+                if(pool) *pool=scratch;
+            }
+            projected=scratch->images[0]; projected_tone=scratch->images[1];
+            projected_statistics=scratch->images[2]; fresh_gain=scratch->images[3];
+            if(!pair) {
+                projected_target=c.image(shown.w,shown.h,VK_FORMAT_R16G16B16A16_SFLOAT,false);
+                c.transition(projected_target,VK_IMAGE_LAYOUT_GENERAL);
             }
             if(pair) {
                 const uint32_t fw=flow?(shown.w+flow_divisor-1)/flow_divisor:1,fh=flow?(shown.h+flow_divisor-1)/flow_divisor:1;
@@ -378,9 +422,10 @@ struct SeamlessHistory {
         for(auto& im:phases) ctx->destroy(im);
         for(auto& im:residual) ctx->destroy(im);
         for(auto& im:guide) ctx->destroy(im);
-        ctx->destroy(projected);
+        projected={}; projected_tone={}; projected_statistics={}; fresh_gain={};
+        scratch.reset();
         for(auto* fields : {&tone,&target,&statistics}) for(auto& im:*fields) ctx->destroy(im);
-        for(auto* im : {&projected_tone,&projected_target,&projected_statistics,&fresh_gain}) ctx->destroy(*im);
+        ctx->destroy(projected_target);
         ctx->destroy(engine_motion);
         ctx->destroy(flow_features);ctx->destroy(flow_field);
         if(sampler) vkDestroySampler(ctx->device,sampler,nullptr);

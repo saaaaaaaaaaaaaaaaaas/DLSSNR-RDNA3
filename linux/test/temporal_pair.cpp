@@ -170,6 +170,12 @@ struct PairTest : Test {
 };
 int main(int argc,char** argv) try {
     if(argc!=2){puts("usage: temporal-pair <runtime shaders>");return 2;}
+    const auto fused=std::filesystem::path(argv[1])/"runtime_seamless_fused.spv";
+    nr::SeamlessHistory::check_extension(fused,33,96);
+    try {
+        nr::SeamlessHistory::check_extension(fused,31,100);
+        throw std::logic_error("fused shader accepted as pair");
+    } catch(const std::runtime_error&) {}
     nr::TemporalSettings budget{};
     if(nr::temporal_history_bytes(budget,128,96)!=152ull*128*96) return 3;
     budget.motion_refinement=budget.multi_scale=budget.optical_flow_lite=true;
@@ -178,8 +184,12 @@ int main(int argc,char** argv) try {
     if(nr::temporal_history_bytes(budget,128,96)!=(128+48+8+16+24)*128ull*96) return 5;
     nr::SeamlessHistory history;
     auto now=nr::SeamlessHistory::Clock::now();
-    history.release_step(100,now);
-    float alpha=history.release_step(100,now+std::chrono::seconds(5));
+    nr::SeamlessHistory::Timeline timeline;
+    history.release_step(100,timeline.advance(now));
+    for(int i=0;i<4;++i) timeline.advance(now+=std::chrono::microseconds(33333));
+    float slow=history.release_step(100,timeline.logical);
+    if(!(slow>.953f && slow<.955f)) return 8;
+    float alpha=history.release_step(100,timeline.advance(now+std::chrono::seconds(5)));
     if(!(alpha>0.31f && alpha<0.33f)) return 6;
     history.idle_frames=4;history.release();
     if(history.idle_frames || history.release_step(100,now)!=0.f) return 7;
