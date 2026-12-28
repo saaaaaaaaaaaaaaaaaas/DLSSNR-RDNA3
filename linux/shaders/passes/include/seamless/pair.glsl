@@ -8,10 +8,10 @@ Projection gather_history(sampler2D r, sampler2D g, sampler2D low,
     ivec2 base=ivec2(floor(q));vec2 f=fract(q);
     for(int y=0;y<2;y++) for(int x=0;x<2;x++) {
         ivec2 t=base+ivec2(x,y);
-        if(!inside(vec2(t))) continue;
+        float w=(x==0?1-f.x:f.x)*(y==0?1-f.y:f.y);
+        if(!(w>0.) || !inside(vec2(t))) continue;
         vec4 guide=texelFetch(g,t,0),e=texelFetch(r,t,0),l=texelFetch(low,t,0);
         vec4 target=texelFetch(a,t,0),stats=texelFetch(h,t,0);
-        float w=(x==0?1-f.x:f.x)*(y==0?1-f.y:f.y);
         float color=color_weight(c,guide.rgb);
         if(stable_option(DARK_CONFIDENCE) && color<1. && w>0.)
             color=max(color,shadow_trust(ivec2(gl_GlobalInvocationID.xy),c,guide.rgb));
@@ -153,13 +153,18 @@ void reproject(ivec2 p) {
         }
     } else if(pc.older_valid!=0u) {
         vec2 q2;
+        bool sharedFallback=latest.detail.a<0.6 && latest.tone.a<0.05 && all(equal(fineq,q));
         if(latest.detail.a<0.6&&older_coordinate(fineq,c,d,q2)) {
             Projection older=gather_history(older_residual,older_guide,older_tone,older_target,older_statistics,q2,c,d);
+            if(sharedFallback && older.tone.a>0.6) {
+                latest.tone=older.tone; latest.tone.a*=0.8;
+                latest.target=older.target; latest.stats=older.stats;
+            }
             older.detail.a*=0.85;
             if(latest.detail.a<0.6&&older.detail.a>max(0.35,latest.detail.a+0.15)) latest.detail=older.detail;
         }
         // Lighting always follows engine motion, including the older fallback.
-        if(latest.tone.a<0.05&&older_coordinate(q,c,d,q2)) {
+        if(!sharedFallback&&latest.tone.a<0.05&&older_coordinate(q,c,d,q2)) {
             Projection older=gather_history(older_residual,older_guide,older_tone,older_target,older_statistics,q2,c,d);
             if(older.tone.a>0.6) {latest.tone=older.tone;latest.tone.a*=0.8;latest.target=older.target;latest.stats=older.stats;}
         }
