@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <filesystem>
 #include <iterator>
 
 static uint16_t to_half(float f) {      // round to nearest even, signed, flushes below the half normal range
@@ -229,7 +230,16 @@ int main(int argc, char** argv) try {
     // does when a setting changes. Reuse has to carry on with it.
     const int new_feature_at = std::getenv("RUN_SEQUENCE_NEWFEATURE") ? atoi(std::getenv("RUN_SEQUENCE_NEWFEATURE")) : -1;
     std::printf("%5s %8s %6s %6s %9s\n", "frame", "reused", "gated", "disp", "wall_ms");
+    // Optional steady-state test. Repeat just the fixture indices, keeping
+    // the real frame number for cadence, cuts, resets and output filenames.
+    const char* repeat = std::getenv("RUN_SEQUENCE_INPUT_PERIOD");
+    const int period = repeat ? std::atoi(repeat) : frames;
+    if (period <= 0) throw std::runtime_error("Expected a positive input period");
+    const bool measure = std::getenv("RUN_SEQUENCE_BENCH") != nullptr;
+    if (measure && std::getenv("RUN_SEQUENCE_HALF_OUT"))
+        throw std::runtime_error("RUN_SEQUENCE_BENCH skips readback, incompatible with RUN_SEQUENCE_HALF_OUT");
     for (int i = 0; i < frames; ++i) {
+        const int sample = i % period;
         if(const char* period=std::getenv("RUN_SEQUENCE_TEMPORAL_TOGGLE");period&&i>0&&i%std::max(1,atoi(period))==0) {
             controls.temporal.history_frames=3-controls.temporal.history_frames;
             controls.temporal.optical_flow_lite=!controls.temporal.optical_flow_lite;
@@ -239,21 +249,21 @@ int main(int argc, char** argv) try {
             runtime=std::make_unique<nr::Runtime>(host,config,nr::ControlMaskConfig{},temporal);
         const bool new_feature = i == new_feature_at;
         if (new_feature) { runtime->release_feature(frame.feature); frame.feature += 1; }
-        const auto rgba = slurp(in_pattern, i);
+        const auto rgba = slurp(in_pattern, sample);
         if (rgba.size() != size_t(width) * height * 4) throw std::runtime_error("input is not width x height RGBA8");
         std::vector<uint16_t> half(rgba.size());
         for (size_t k = 0; k < rgba.size(); ++k) half[k] = to_half(float(rgba[k]) / 255.0f);
         ctx.upload(image, half.data(), half.size() * 2);
         std::vector<uint16_t> mv(size_t(gw) * gh * 2, 0);
         if (i > 0) {
-            const auto raw = slurp(motion_pattern, i);
+            const auto raw = slurp(motion_pattern, sample);
             if (raw.size() != mv.size() * 4) throw std::runtime_error("motion is not width x height x 2 floats");
             const float* f = reinterpret_cast<const float*>(raw.data());
             for (size_t k = 0; k < mv.size(); ++k) mv[k] = to_half(f[k]);
         }
         ctx.upload(motion_image, mv.data(), mv.size() * 2);
         if(use_depth) {
-            auto raw=slurp(std::getenv("RUN_SEQUENCE_DEPTH"),i);
+            auto raw=slurp(std::getenv("RUN_SEQUENCE_DEPTH"),sample);
             if(raw.size()!=size_t(gw)*gh*4) throw std::runtime_error("depth extent");
             if(frame.depth_inverted) for(size_t k=0;k<raw.size();k+=4) {
                 float d;std::memcpy(&d,raw.data()+k,4);d=1.f-d;std::memcpy(raw.data()+k,&d,4);
@@ -295,6 +305,23 @@ int main(int argc, char** argv) try {
         if(std::getenv("RUN_SEQUENCE_NETWORK_HISTORY"))
             std::printf("history frame %d consumed %d\n",i,int(result.history_consumed));
         std::printf("gpu frame %d %.6f ms\n",i,double(times[1]-times[0])*properties.limits.timestampPeriod/1e6);
+        if (measure) {
+#ifdef __linux__
+            // Per DRM client, outside the timestamp interval. Multiple fds
+            // may refer to the same client, so never sum their counters.
+            if (i == 12 || i == frames - 1) {
+                std::error_code ec;
+                for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fdinfo", ec)) {
+                    std::ifstream fd(entry.path());
+                    std::string line;
+                    while (std::getline(fd, line))
+                        if (line.rfind("drm-resident-vram:", 0) == 0)
+                            std::printf("frame %d fd %s %s\n", i, entry.path().filename().c_str(), line.c_str());
+                }
+            }
+#endif
+            continue;
+        }
         std::vector<uint16_t> out(rgba.size());
         ctx.download(fast_stage?stage_output:image, out.data(), out.size() * 2);
         if (const char* pattern=std::getenv("RUN_SEQUENCE_HALF_OUT")) {
