@@ -1242,8 +1242,11 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
     if(section("Temporal Reconstruction")) {
         ini_flag(ini,"Enable temporal reconstruction","Temporal","Enabled","1",
                  "Runs full NR at a fixed interval of real frames. Reconstructs its enhancement on other frames without waiting for future frames. Camera movement never adds an inference.");
-        static int interval=std::clamp(std::atoi(ini.get("Temporal","Interval","2").c_str()),2,4);
+        static int interval=2;
+        static bool editing_interval=false;
+        if(!editing_interval) interval=std::clamp(std::atoi(ini.get("Temporal","Interval","2").c_str()),2,4);
         ImGui::SliderInt(tr("Full NR interval"),&interval,2,4);
+        editing_interval=ImGui::IsItemActive();
         if(ImGui::IsItemDeactivatedAfterEdit()) ini.set("Temporal","Interval",std::to_string(interval));
         static int release_ms = 0;
         static bool editing_release = false;

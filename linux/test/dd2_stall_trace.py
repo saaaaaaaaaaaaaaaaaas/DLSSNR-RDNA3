@@ -17,11 +17,11 @@ def read(path):
 def collect(gpu):
     info = {row.split(':')[0]: int(row.split()[1]) for row in read('/proc/meminfo').splitlines()}
     vm = dict(row.split() for row in read('/proc/vmstat').splitlines())
-    counters = [int(vm[key]) for key in ('pswpin', 'pswpout', 'pgmajfault')]
+    counters = [int(vm[key]) if key in vm else None for key in ('pswpin', 'pswpout', 'pgmajfault')]
     for kind in ('memory', 'io', 'cpu'):
         lines = read('/proc/pressure/' + kind).splitlines()
         counters.append(int(lines[0].split('total=')[-1]) if lines else 0)
-    current = [info[k] // 1024 for k in ('MemAvailable', 'SwapFree')]
+    current = [info[k] // 1024 if k in info else '' for k in ('MemAvailable', 'SwapFree')]
     for key in ('mem_info_vram_used', 'mem_info_gtt_used', 'gpu_busy_percent'):
         value = read(gpu / key).strip()
         current.append(int(value) // (1 if key == 'gpu_busy_percent' else 1048576) if value else '')
@@ -57,7 +57,7 @@ def main():
             except OSError:
                 pass
             csvout.writerow([datetime.datetime.now().isoformat(timespec='milliseconds'), round(1000*(now-last)), *current,
-                             *(a-b for a,b in zip(counters,prev)), ' | '.join(events)])
+                             *(a-b if a is not None and b is not None else '' for a,b in zip(counters,prev)), ' | '.join(events)])
             stream.flush()
             if '--once' in sys.argv:
                 return
