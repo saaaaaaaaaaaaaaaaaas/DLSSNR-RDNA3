@@ -25,6 +25,7 @@ struct TemporalSettings {
     float depth = 0.05f;
     float color = 0.08f;
     bool hole_fill = true;
+    int reprojection_quality = 0; // 1 adaptive fill, 2 also clamped cubic detail
     bool confidence = false;
     bool gpu_timing = true;
     bool blend_histories = false;

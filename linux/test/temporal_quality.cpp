@@ -78,9 +78,9 @@ struct QualityTest: Test {
         upload();frame(hist,flags,1,true);
         return value;
     }
-    void running_test(const char* shaders,bool mismatch) {
+    void running_test(const char* shaders,bool mismatch,unsigned quality) {
         nr::SeamlessHistory hist;
-        unsigned flags=(63u<<24)|(1u<<22);
+        unsigned flags=(63u<<24)|(1u<<22)|quality;
         hist.create(ctx,shaders,shown,answer,motion,depth,2,false,50,false,flags);
         auto target=src;
         // The floor at x=50 stays visible, with a narrow foreground limb
@@ -107,9 +107,9 @@ struct QualityTest: Test {
             assert(std::abs(output[4*((h/2)*w+58)]-.05f)<.002f);
         }
     }
-    void second_skip_test(const char* shaders,bool mismatch) {
+    void second_skip_test(const char* shaders,bool mismatch,unsigned quality) {
         nr::SeamlessHistory hist;
-        unsigned flags=(63u<<24)|(1u<<22);
+        unsigned flags=(63u<<24)|(1u<<22)|quality;
         hist.create(ctx,shaders,shown,answer,motion,depth,2,false,50,false,flags);
         // At age two, pixel 49 is uncovered. Pixel 35 was at the same
         // offset from the edge on the last full frame.
@@ -135,9 +135,9 @@ struct QualityTest: Test {
             assert(std::abs(output[4*((h/2)*w+49)]-expected)<.002f);
         }
     }
-    void halo_test(const char* shaders,int histories,bool moving) {
+    void halo_test(const char* shaders,int histories,bool moving,unsigned quality) {
         nr::SeamlessHistory hist;
-        unsigned flags=(63u<<24)|(1u<<22);
+        unsigned flags=(63u<<24)|(1u<<22)|quality;
         hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
         // Dark foreground on the right, a narrow false shadow next to it,
         // and uniform genuine NR darkening over the whole background.
@@ -257,6 +257,67 @@ struct QualityTest: Test {
             ctx.download(hist.residual[hist.rotation&1],data.data(),data.size()*2);
             assert(data[4*center+3]==0.f);
         }
+    }
+    // Phase-aligned detail with no lighting change. Track the same sinusoid
+    // through all three skips without injecting a new residual between skips.
+    void repeated_detail(const char* shaders,int histories,unsigned axis) {
+        float errors[2][3]{};
+        for(unsigned cubic:{0u,1u}) {
+            nr::SeamlessHistory hist;
+            unsigned flags=cubic?40u:8u;
+            hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
+            std::fill(src.begin(),src.end(),.3f);
+            std::fill(z.begin(),z.end(),.7f);
+            std::fill(mv.begin(),mv.end(),0.f);
+            upload();frame(hist,flags,0);
+            std::vector<_Float16> edit(4*w*h);
+            for(unsigned i=0;i<w*h;++i) {
+                float coord=axis?i/w:i%w;
+                edit[4*i]=_Float16(.04f*std::sin(.9f*coord));
+                edit[4*i+3]=1;
+                mv[i*2+axis]=.35f/(axis?h:w);
+            }
+            ctx.upload(hist.residual[hist.lighting_bank()],edit.data(),edit.size()*2);
+            for(unsigned age=1;age<=3;++age) {
+                upload();frame(hist,flags,age);
+                for(unsigned i=8;i+8<(axis?h:w);++i) {
+                    unsigned k=axis?i*w+w/2:(h/2)*w+i;
+                    float ideal=.04f*std::sin(.9f*(float(i)+.35f*age));
+                    errors[cubic][age-1]+=std::abs(output[4*k]-.3f-ideal)/((axis?h:w)-16);
+                }
+            }
+        }
+        for(unsigned k=0;k<3;++k) {
+            printf("Detail axis=%u histories=%d skip=%u MAE linear=%g cubic=%g\n",
+                   axis,histories,k+1,errors[0][k],errors[1][k]);
+            assert(errors[1][k]<errors[0][k]);
+        }
+    }
+    void fill_color(const char* shaders,int histories,bool barrier) {
+        nr::SeamlessHistory hist;
+        constexpr unsigned flags=8;
+        hist.create(ctx,shaders,shown,answer,motion,depth,histories,false,50,false,flags);
+        std::fill(src.begin(),src.end(),.25f);
+        std::fill(z.begin(),z.end(),.7f);
+        std::fill(mv.begin(),mv.end(),0.f);
+        upload();
+        auto fresh=src;
+        for(unsigned i=0;i<w*h;++i) {
+            fresh[4*i]=.25f*std::exp2(.08f);
+            fresh[4*i+2]=.25f*std::exp2(-.08f);
+        }
+        ctx.upload(answer,fresh.data(),fresh.size()*4);
+        frame(hist,flags,0);
+        unsigned center=w*(h/2)+w/2;
+        mv[2*center]=2.f;
+        if(barrier) {
+            std::fill(z.begin(),z.end(),.1f);
+            z[center]=.7f;
+        }
+        upload();frame(hist,flags,1,false,0,true);
+        float tint=output[4*center]-output[4*center+2];
+        if(barrier) assert(std::abs(tint)<.0001f);
+        else assert(tint>.02f && tint<.04f);
     }
     void release_test(const char* shaders,int histories,int fps,int n) {
         nr::SeamlessHistory hist;
@@ -408,14 +469,20 @@ int main(int argc,char** argv) {
         if(effect==8 || effect==16) assert(on<off-.001f);
         else assert(on>off+.001f);
     }
-    for(bool mismatch:{false,true}) t.running_test(argv[1],mismatch);
-    for(bool mismatch:{false,true}) t.second_skip_test(argv[1],mismatch);
-    for(int histories:{1,2}) for(bool moving:{false,true}) t.halo_test(argv[1],histories,moving);
+    for(unsigned quality:{0u,8u,40u}) {
+        for(bool mismatch:{false,true}) t.running_test(argv[1],mismatch,quality);
+        for(bool mismatch:{false,true}) t.second_skip_test(argv[1],mismatch,quality);
+        for(int histories:{1,2}) for(bool moving:{false,true}) t.halo_test(argv[1],histories,moving,quality);
+    }
     for(int histories:{1,2}) for(bool protect:{false,true}) for(bool reverse:{false,true})
         t.slope_test(argv[1],histories,protect,reverse);
     for(int histories:{1,2}) for(bool protect:{false,true}) t.ground_test(argv[1],histories,protect);
     for(int histories:{1,2}) for(int fps:{30,60,120}) for(int n:{2,3,4})
         t.release_test(argv[1],histories,fps,n);
+    for(int histories:{1,2}) {
+        for(unsigned axis:{0u,1u}) t.repeated_detail(argv[1],histories,axis);
+        for(bool barrier:{false,true}) t.fill_color(argv[1],histories,barrier);
+    }
     for(int histories:{1,2}) for(bool donors:{false,true}) t.fill_confidence(argv[1],histories,donors);
     for(int histories:{1,2}) for(float release:{0.f,.32f}) {
         float before=t.ramp(argv[1],histories,false,release),after=t.ramp(argv[1],histories,true,release);

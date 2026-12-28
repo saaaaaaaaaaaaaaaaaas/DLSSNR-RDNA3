@@ -1257,6 +1257,10 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
         help("Time to reach 90% of a new NR color on a stable surface. 0 keeps adaptive smoothing. Longer times can delay lighting changes.");
         ini_flag(ini,"Network history across skips","Temporal","NetworkHistory","1",
                  "Carry the last full NR result through motion on skipped frames. Honors Pre and Post history.");
+        int quality=std::clamp(std::atoi(ini.get("Temporal","ReprojectionQuality","0").c_str()),0,2);
+        if(ImGui::Combo(tr("Reprojection quality"),&quality,"Standard\0Adaptive fill\0Adaptive fill + cubic detail\0"))
+            ini.set("Temporal","ReprojectionQuality",std::to_string(quality));
+        help("Adaptive fill borrows local lighting color when HoleFill is enabled. Cubic detail costs more GPU time on moving surfaces.");
         int fg_mode=std::clamp(std::atoi(ini.get("Temporal","FGMode","2").c_str()),0,2);
         if(ImGui::CollapsingHeader(tr("Frame generation##temporal"))) {
             if(ImGui::Combo(tr("FG stability"),&fg_mode,"Off\0Manual\0Auto (OptiScaler XeSS MFG)\0"))

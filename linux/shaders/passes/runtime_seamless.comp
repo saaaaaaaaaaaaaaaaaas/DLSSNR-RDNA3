@@ -263,11 +263,20 @@ vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance,out float filled) {
                 vec3 donor=color_at(t);
                 float w=depth_weight(d,depth_at(t))*color_weight(c,donor)*g.a;
                 // Reject a ray crossing a shadow boundary even when its endpoints match.
-                float middle=luma(color_at((t+p)/2));
+                if(!(w>0.)) continue;
+                ivec2 mid=(t+p)/2;
+                if(radius[r]>1 && depth_weight(d,depth_at(mid))<.5) continue;
+                float middle=luma(color_at(mid));
                 float edge=max(abs(y-luma(donor)),abs(y-middle))/(y+0.02);
                 w*=(1-smoothstep(0.12,0.5,edge))/float(radius[r]);
+                if(!(w>0.)) continue;
                 vec4 a=imageLoad(projected_target,t);
-                sum+=vec3(dot(a.rgb,kLuma))*w;vs+=a.a*w;ws+=w;
+                if(!finite3(a.rgb)||reject_shadow(c,donor,a.rgb,vec3(0))) continue;
+                // Preserve local lighting colour only on strongly matching surfaces.
+                vec3 neutral=vec3(dot(a.rgb,kLuma));
+                float trust=smoothstep(.55,.95,w*float(radius[r]));
+                sum+=(neutral+clamp(a.rgb-neutral,vec3(-.12),vec3(.12))*trust)*w;
+                vs+=a.a*w;ws+=w;
             }
             if(ws>=0.25) break;
         }
@@ -283,7 +292,7 @@ vec3 fill_tone(ivec2 p,vec3 c,float d,out float variance,out float filled) {
     }
     // Survive subsequent skips, but never serve as a new fill donor.
     bool valid=ws>1e-5 && finite3(sum) && !isnan(vs) && !isinf(vs);
-    filled=valid?.18:0.;
+    filled=valid?(enabled(ADAPTIVE_FILL)?mix(.15,.21,smoothstep(.1,2.,ws)):.18):0.;
     variance=valid?vs/ws:0.;
     return valid?sum/ws:vec3(0);
 }
@@ -442,7 +451,7 @@ void main() {
             float keep=smoothstep(.15,.65,d.a)*(1-smoothstep(.06,.28,input_change(p,src.rgb)));
             outc+=d.rgb*(1-smoothstep(.1,.9,d.a))*keep*fg_strength();
         }
-        if(pc.valid!=0u && pc.age!=0u && enabled(DETAIL|RECOVERY)) {
+        if(pc.valid!=0u && pc.age!=0u && enabled(RECOVERY)) {
             vec3 correction=recover_texture(p,src.rgb,d);
             if(enabled(REACTIVE)) correction*=reactive_weight(p,src.rgb);
             outc+=correction;

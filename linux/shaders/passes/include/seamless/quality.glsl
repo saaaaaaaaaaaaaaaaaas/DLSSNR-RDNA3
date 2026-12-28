@@ -53,22 +53,34 @@ vec4 cubic_weights(float f) {
 // Negative lobes may not cross an occlusion. Retain the validated bilinear
 // sample wherever the wider footprint cannot establish surface identity.
 vec4 cubic_detail(vec2 q,vec3 c,float z,vec4 bilinear) {
-    if(!enabled(DETAIL)||bilinear.a<0.65||!inside(q)) return bilinear;
-    vec2 f=fract(q);
-    if(all(lessThan(min(f,1-f),vec2(0.001)))) return bilinear;
-    vec4 wx=cubic_weights(f.x),wy=cubic_weights(f.y);
-    vec3 sum=vec3(0),lo=bilinear.rgb,hi=lo;
-    for(int y=0;y<4;y++) for(int x=0;x<4;x++) {
-        float w=wx[x]*wy[y];
-        if(w==0) continue;
-        ivec2 t=bounded(ivec2(floor(q))+ivec2(x-1,y-1));
+    if(pc.age==0u||!enabled(DETAIL)||bilinear.a<0.85||!inside(q)) return bilinear;
+    // Correct the axis with the greatest bilinear attenuation. Fade the
+    // one-row correction out when the orthogonal coordinate straddles rows.
+    vec2 f=fract(q),phase=min(f,1.-f);
+    bool horizontal=phase.x>=phase.y;
+    float crossPhase=min(phase.x,phase.y);
+    if(max(phase.x,phase.y)<.04 || crossPhase>=.375) return bilinear;
+    float u=horizontal?f.x:f.y;
+    ivec2 axis=horizontal?ivec2(1,0):ivec2(0,1);
+    ivec2 base=ivec2(round(q));
+    if(horizontal) base.x=int(floor(q.x)); else base.y=int(floor(q.y));
+    vec4 weights=cubic_weights(u);
+    vec3 sum=vec3(0),left=vec3(0),right=vec3(0);
+    float lum=luma(c);
+    for(int i=0;i<4;i++) {
+        ivec2 t=bounded(base+axis*(i-1));
         vec4 g=texelFetch(previous_guide,t,0),r=texelFetch(previous_residual,t,0);
-        if(!(r.a*depth_weight(z,g.a)*color_weight(c,g.rgb)>0.55)||!finite3(r.rgb)) return bilinear;
+        float old=luma(g.rgb);
+        if(abs(lum-old)>.35*(max(lum,old)+.01) ||
+           !(r.a*depth_weight(z,g.a)*color_weight(c,g.rgb)>.55)||!finite3(r.rgb)) return bilinear;
         vec3 edit=r.rgb*exposure_ratio(c,g.rgb);
-        sum+=w*edit;
-        if(x>=1&&x<=2&&y>=1&&y<=2) {lo=min(lo,edit);hi=max(hi,edit);}
+        sum+=weights[i]*edit;
+        if(i==1) left=edit;
+        if(i==2) right=edit;
     }
-    return vec4(clamp(sum,lo,hi),bilinear.a);
+    vec3 correction=(sum-mix(left,right,u))*(1.-smoothstep(0.,.375,crossPhase));
+    vec3 lo=min(bilinear.rgb,min(left,right)),hi=max(bilinear.rgb,max(left,right));
+    return vec4(clamp(bilinear.rgb+correction,lo,hi),bilinear.a);
 }
 vec3 ycocg(vec3 v) { return vec3(dot(v,vec3(.25,.5,.25)),.5*(v.r-v.b),.5*v.g-.25*(v.r+v.b)); }
 vec3 rgb_from_ycocg(vec3 v) { return vec3(v.x+v.y-v.z,v.x+v.z,v.x-v.y-v.z); }

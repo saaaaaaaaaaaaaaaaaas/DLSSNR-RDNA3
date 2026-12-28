@@ -3180,7 +3180,9 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         const uint32_t options=display | uint32_t(cfg.noise_aware_history) |
             (uint32_t(cfg.shadow_residual)<<1) |
             (uint32_t(cfg.dark_exposure_guard)<<19) |
+            (uint32_t(cfg.hole_fill && cfg.reprojection_quality>=1)<<3) |
             (uint32_t(cfg.blend_histories)<<4) |
+            (uint32_t(cfg.reprojection_quality>=2)<<5) |
             (uint32_t(cfg.motion_refinement)<<8) |
             (uint32_t(cfg.multi_scale)<<11) |
             (network && cfg.native_history_filter ? SeamlessHistory::native_filter : 0u) |

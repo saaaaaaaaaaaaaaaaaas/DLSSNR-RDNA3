@@ -64,6 +64,7 @@ float number(const std::string& v, float lo, float hi, float def) {
 
 void parse_temporal_key(TemporalSettings& t,const std::string& key,const std::string& value) {
     if(key=="interval") t.interval=std::clamp(nr::parse_integer<int>(value,t.interval),2,4);
+    else if(key=="reprojectionquality") t.reprojection_quality=std::clamp(nr::parse_integer<int>(value,t.reprojection_quality),0,2);
     else if(key=="releasems") t.release_ms=std::clamp(nr::parse_integer<int>(value,t.release_ms),0,500);
     else if(key=="historyframes") t.history_frames=std::clamp(nr::parse_integer<int>(value,t.history_frames),1,2);
     else if(key=="opticalflowresolution") {
@@ -2046,6 +2047,8 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "ColorTolerance = %.3f\n"
         "; Zero DepthTolerance disables depth validation. Color is always checked.\n"
         "HoleFill = %d\n"
+        "; 0 standard, 1 adaptive colour fill, 2 also cubic detail on skipped frames.\n"
+        "ReprojectionQuality = %d\n"
         "Confidence = %d\n"
         "; Confidence debug view: green detail, red rejected/filled history.\n"
         "GpuTiming = %d\n"
@@ -2096,7 +2099,7 @@ void write_temporal(FILE* f, const TemporalSettings& t) {
         "OpticalFlowLite = %d\n"
         "OpticalFlowResolution = %d\n"
         "; Local fine-detail motion correction. Resolution: 25, 50 or 100 percent of NR input.\n",
-        int(t.enabled),t.interval,double(t.depth),double(t.color),int(t.hole_fill),int(t.confidence),int(t.gpu_timing),
+        int(t.enabled),t.interval,double(t.depth),double(t.color),int(t.hole_fill),t.reprojection_quality,int(t.confidence),int(t.gpu_timing),
         int(t.blend_histories),
         int(t.motion_refinement),int(t.multi_scale),int(t.network_history),int(t.network_history_fast),int(t.fused_history),
         int(t.shadow_residual),

@@ -108,6 +108,7 @@ int main(int argc, char** argv) try {
     frame.feature = 1;
     nr::Controls controls;
     controls.reuse_every = reuse_every;
+    if (const char* x=std::getenv("RUN_SEQUENCE_REPROJECTION_QUALITY")) controls.temporal.reprojection_quality=std::clamp(std::atoi(x),0,2);
     if (const char* x=std::getenv("RUN_SEQUENCE_RELEASE_MS")) controls.temporal.release_ms=std::clamp(std::atoi(x),0,500);
     if(const char* x=std::getenv("RUN_SEQUENCE_FG_EFFECTS")) {
         auto& t=controls.temporal;
