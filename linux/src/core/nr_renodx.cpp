@@ -918,13 +918,16 @@ struct Stage::Impl {
         p.bindings = reflect(code);
         // Older modules support modes 0 and 1 only. SpecId 702 marks
         // the fused write/compose variant without changing its descriptors.
-        if (name == "il_mv") {
-            il_fused_motion = false;
+        const bool residual = name == "ditto_residual";
+        if (name == "il_mv" || residual) {
+            if (!residual) il_fused_motion = false;
             for (size_t i=5; i<code.size();) {
                 const auto n=code[i]>>16;
                 if (!n || n>code.size()-i) break;
-                if ((code[i]&65535)==71 && n==4 && code[i+2]==1 && code[i+3]==702)
-                    il_fused_motion=true;
+                if ((code[i]&65535)==71 && n==4 && code[i+2]==1) {
+                    if (!residual && code[i+3]==702) il_fused_motion=true;
+                    if (residual && code[i+3]==703) steps=3; // half and quarter, legacy modules use default
+                }
                 i+=n;
             }
         }
@@ -957,8 +960,9 @@ struct Stage::Impl {
         check(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &p.pipeline), name.c_str());
         for (uint32_t k = 0; k < 8; ++k) {   // the steps `steps` names (bit k: step k), specialised
             if (!(steps >> k & 1u)) continue;
-            const VkSpecializationMapEntry me{0, 0, sizeof(uint32_t)};
-            const VkSpecializationInfo sp{1, &me, sizeof(uint32_t), &k};
+            const VkSpecializationMapEntry me{residual ? 703u : 0u, 0, sizeof(uint32_t)};
+            const uint32_t value = residual ? (k ? 6u : 8u) : k;
+            const VkSpecializationInfo sp{1, &me, sizeof(uint32_t), &value};
             ci.stage.pSpecializationInfo = &sp;
             check(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &p.steps[k]), name.c_str());
         }
@@ -1914,20 +1918,13 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
     const uint32_t passes = stack_passes(s);
     const bool ditto = s.look_upsample == 4u && !fr.after_upscale && !m.cfg.present &&
                        #if NR_ARCH_RDNA3
-                       NW <= W && NH <= H &&
+                       NW <= W && NH <= H && (NW < W || NH < H || m.cfg.spatial.active || s.ditto_relight) &&
 #else
                        (NW < W || NH < H) &&
 #endif
                        fr.depth.image && fr.motion.image && fr.jitter_known &&
                        fr.render_width && fr.render_height;
-    // At native size no reconstruction consumes guides. Keep Ditto's
-    // colour path intact even when guide preparation can be skipped.
-    const bool prepare_guides = ditto
-#if NR_ARCH_RDNA3
-        && (NW < W || NH < H || m.cfg.spatial.active || s.ditto_relight)
-#endif
-        ;
-    if (!prepare_guides) m.retire_ditto();
+    if (!ditto) m.retire_ditto();
 #if NR_ARCH_RDNA3
     const bool relight_before = ditto && s.ditto_relight && s.ditto_before_nr;
     const bool relight_after = ditto && s.ditto_relight && !s.ditto_before_nr;
@@ -2296,7 +2293,7 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
     // onto that image with its own strengths; the next pass takes the result.
     const bool have_motion = fr.motion.image && fr.motion.width && fr.motion.height;
     look::Settings ls = look::snapshot(s, fr.after_upscale && have_motion);
-    if (prepare_guides) m.prepare_ditto(cmd, fr_in, borrow, passes);
+    if (ditto) m.prepare_ditto(cmd, fr_in, borrow, passes);
 #if NR_ARCH_RDNA3
     if (relight_before) {
         m.run_relight(cmd, fr_in, fr.reset || m.history_reset, m.hdr ? w0.view : m.original.view);

@@ -249,8 +249,14 @@ void run_ditto(VkCommandBuffer cmd, uint32_t pass_number, const StageFrame& fr, 
                                                cfg.width, cfg.height);
     rp.jitter[0] = jitter[0]; rp.jitter[1] = jitter[1];
     auto rv = residual_views(); rv[6] = up_neural.view; rv[8] = ditto_edit.view;
-    dispatch(cmd, kDittoResidual, S(kDittoResidual, rv), &rp, sizeof rp,
+    // An 8-wide group spans 5 or 3 low bases plus the asymmetric 4-tap halo.
+    auto residual_set = S(kDittoResidual, rv);
+    const auto& tiles = programs[kDittoResidual].steps;
+    if (cfg.nr_width * 2 == cfg.width && cfg.nr_height * 2 == cfg.height) step_pipeline = tiles[0];
+    if (cfg.nr_width * 4 == cfg.width && cfg.nr_height * 4 == cfg.height) step_pipeline = tiles[1];
+    dispatch(cmd, kDittoResidual, residual_set, &rp, sizeof rp,
              (cfg.width + 7) / 8, (cfg.height + 7) / 8);
+    step_pipeline = VK_NULL_HANDLE;
     pass.cur = next; pass.valid = true;
     if (!ditto_logged) {
         nr::logf("[nr] Ditto Relight RDNA3 (0.7.1 port): neural %ux%u -> up_neural %ux%u; guided residual -> up_neural, resolve with up_proxy (game motion/jitter, per-pass history)",
