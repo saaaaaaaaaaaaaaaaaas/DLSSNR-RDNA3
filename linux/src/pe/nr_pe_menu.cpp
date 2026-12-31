@@ -1112,8 +1112,8 @@ struct Menu {
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%s", nr::control_ui::cost_text(s).c_str());
         // A timing value appearing/disappearing must not move the resolution on alternating FG frames.
-        char cost_width[96];
-        std::snprintf(cost_width, sizeof cost_width, tr("NR: net %.2fms / proc %.2fms"), 999.99, 999.99);
+        char cost_width[128];
+        std::snprintf(cost_width, sizeof cost_width, tr("NR: net %.2fms / proc %.2fms / total %.2fms"), 999.99, 999.99, 999.99);
         const float size_column = ImGui::GetStyle().WindowPadding.x + ImGui::CalcTextSize(cost_width).x;
         ImGui::SameLine(size_column);
         ImGui::TextDisabled("%s", sizes);

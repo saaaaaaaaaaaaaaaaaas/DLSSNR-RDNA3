@@ -634,11 +634,30 @@ struct Session::Impl {
     uint64_t stage_recorded{};
     // The averages by NR-chain layer (Session::set_call_layer; 0 outside a chain): every layer's runs apart, and whether
     // its last run was timed here (else the runtime's own timing is its cost)
+    // 12-frame rolling window (lcm of 1..4) keeps amortized Net/N and Total
+    // free of cadence ripple across N=1..4 while still reacting quickly to changes.
+    struct TimingWindow {
+        static constexpr uint32_t kSize = 12;
+        float ms[kSize]{}, net[kSize]{};
+        uint32_t pos{}, count{};
+        void clear() { pos = count = 0; }
+        void push(float total_ms, float net_ms, float& avg_ms, float& avg_net) {
+            ms[pos] = total_ms;
+            net[pos] = net_ms;
+            pos = (pos + 1u) % kSize;
+            if (count < kSize) ++count;
+            double sm = 0.0, sn = 0.0;
+            for (uint32_t i = 0; i < count; ++i) { sm += ms[i]; sn += net[i]; }
+            avg_ms = float(sm / double(count));
+            avg_net = float(sn / double(count));
+        }
+    };
     struct StageAverage {
         float ms{}, net_ms{};
         float net_run_ms{};   // ... of its recordings with a network run (frame reuse's rebuilt frames have none)
         bool renodx_timed{};
         std::chrono::steady_clock::time_point seen{};   // its last reading
+        TimingWindow win{};
     };
     std::map<int, StageAverage> stage_avg;
     int stage_slot_layer[kStageSlots]{};
@@ -659,11 +678,12 @@ struct Session::Impl {
     int outer_slot_layer[kOuterSlots]{};
     uint32_t outer_slot_gen[kOuterSlots]{};
     uint32_t outer_slot_passes[kOuterSlots]{};
-    // a frame reuse stage ran in the open outer run (a wilsjo2 layer's): a rebuilt frame's run has no network and
-    // counts as 0 ms of it, as a RenoDX stage's (a split network's second part is timed in its first part's slot)
+    // frame reuse or Temporal Reconstruction ran in the open outer run (a wilsjo2 layer's): a skipped/rebuilt frame
+    // has no network and counts as 0 ms of it, as a RenoDX stage's (a split network's second part is timed in its first part's slot)
     bool outer_reuse{};
     bool outer_slot_reuse[kOuterSlots]{};
     std::map<int, float> outer_avg, outer_net_avg;
+    std::map<int, TimingWindow> outer_win;
     std::map<int, float> outer_net_run;   // ... of its runs with a network run
     // When each layer's outer run was last recorded: an average is the layer's only while its runs go on (a layer that
     // was wilsjo2 and is RenoDX now, or removed and added again, must not show the old run's time for good)
@@ -703,10 +723,13 @@ struct Session::Impl {
                                   sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS || stamps[1] <= stamps[0])
             return;
         if (outer_slot_gen[outer_slot] != layer_gen[outer_slot_layer[outer_slot]]) return;   // of the layer's old setup
+        const int layer = outer_slot_layer[outer_slot];
         const float ms = float(double(stamps[1] - stamps[0]) * stage_timestamp_ns / 1e6);
-        float& a = outer_avg[outer_slot_layer[outer_slot]];
-        a = a > 0.0f ? a + (ms - a) * 0.1f : ms;
-        if (!outer_slot_passes[outer_slot] && !outer_slot_reuse[outer_slot]) return;
+        if (!outer_slot_passes[outer_slot] && !outer_slot_reuse[outer_slot]) {
+            float& a = outer_avg[layer];
+            a = a > 0.0f ? a + (ms - a) * 0.1f : ms;
+            return;
+        }
         uint64_t net = 0;
         for (uint32_t p = 0; p < outer_slot_passes[outer_slot]; ++p)
             if (stamps[3 + 2 * p] > stamps[2 + 2 * p]) net += stamps[3 + 2 * p] - stamps[2 + 2 * p];
@@ -714,11 +737,10 @@ struct Session::Impl {
         if (std::getenv("NR_LAYER_TIMING_DIAG"))
             for (uint32_t p = 0; p < outer_slot_passes[outer_slot]; ++p)
                 log("[nr] timing layer %d pass %u total %llu %llu network %llu %llu ns %.6f",
-                    outer_slot_layer[outer_slot], p, (unsigned long long)stamps[0], (unsigned long long)stamps[1],
+                    layer, p, (unsigned long long)stamps[0], (unsigned long long)stamps[1],
                     (unsigned long long)stamps[2 + 2 * p], (unsigned long long)stamps[3 + 2 * p], stage_timestamp_ns);
-        float& b = outer_net_avg[outer_slot_layer[outer_slot]];
-        b = b > 0.0f ? b + (net_ms - b) * 0.1f : net_ms;
-        if (net_ms > 0.0f) { float& r = outer_net_run[outer_slot_layer[outer_slot]]; r = r > 0.0f ? r + (net_ms - r) * 0.1f : net_ms; }
+        outer_win[layer].push(ms, net_ms, outer_avg[layer], outer_net_avg[layer]);
+        if (net_ms > 0.0f) { float& r = outer_net_run[layer]; r = r > 0.0f ? r + (net_ms - r) * 0.1f : net_ms; }
     }
     void read_stage_timing() {
         if (stage_recorded <= kStageSlots) return;
@@ -764,8 +786,8 @@ struct Session::Impl {
         const auto now = std::chrono::steady_clock::now();
         const bool first = a.ms <= 0.0f || now - a.seen > std::chrono::seconds(1);
         a.seen = now;
-        a.ms = first ? ms : a.ms + (ms - a.ms) * 0.1f;
-        a.net_ms = first ? net_ms : a.net_ms + (net_ms - a.net_ms) * 0.1f;
+        if (first) a.win.clear();
+        a.win.push(ms, net_ms, a.ms, a.net_ms);
         if (net_ms > 0.0f) a.net_run_ms = a.net_run_ms > 0.0f && !first ? a.net_run_ms + (net_ms - a.net_run_ms) * 0.1f : net_ms;
     }
     bool stage_timing_ready() {
@@ -927,6 +949,11 @@ struct Session::Impl {
         c.feature = current_feature;
         if (c.history_strength < 0.f) c.history_strength = history_strength;
         c.network_timestamp = [this](VkCommandBuffer cmd, bool begin) { outer_net(cmd, begin); };
+        auto prev_recon = c.reconstruction_timestamp;
+        c.reconstruction_timestamp = [this, prev = std::move(prev_recon)](VkCommandBuffer cmd, bool begin) {
+            if (begin && outer_open) outer_reuse = true;
+            if (prev) prev(cmd, begin);
+        };
         if (!source.model_capture_allowed || !screenshot::wants_model() || shot || outside_shot) return c;
         c.model_capture = [this](VkCommandBuffer cmd, const ColourFrame& in, const ColourFrame& out, bool after) {
             if (!after) {
@@ -3570,6 +3597,7 @@ void Session::reset_layer_timing(int layer) {
     s.stage_avg.erase(layer);
     s.outer_avg.erase(layer);
     s.outer_net_avg.erase(layer);
+    s.outer_win.erase(layer);
     s.outer_net_run.erase(layer);
     s.outer_seen.erase(layer);
 }
@@ -3820,6 +3848,7 @@ void Session::outer_end(VkCommandBuffer cmd) {
     if (!s.outer_fresh(s.call_layer)) {   // runs again after a pause (or as another processing): its average anew
         s.outer_avg.erase(s.call_layer);
         s.outer_net_avg.erase(s.call_layer);
+        s.outer_win.erase(s.call_layer);
         s.outer_net_run.erase(s.call_layer);
     }
     s.outer_seen[s.call_layer] = std::chrono::steady_clock::now();

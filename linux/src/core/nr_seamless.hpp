@@ -72,7 +72,7 @@ struct SeamlessHistory {
     uint32_t history_samples{};
     uint32_t banks=2, valid_frames=0, flow_divisor=2;
     bool pair=false, flow_enabled=false;
-    std::array<float,7> settings{};
+    std::array<float,9> settings{};
     TemporalCadence cadence;
     using Clock = std::chrono::steady_clock;
     // A runtime records each real frame, but a slot may run only every

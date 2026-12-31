@@ -47,7 +47,7 @@ struct TemporalSettings {
     bool motion_compensated_release = true;
     bool dark_region_confidence = false;
     bool bidirectional_motion_validation = false;
-    bool temporal_derivative_limiter = false;
+    bool temporal_derivative_limiter = true;
     bool adaptive_darkening_limit = true;
 
 

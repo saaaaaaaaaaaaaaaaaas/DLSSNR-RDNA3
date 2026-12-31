@@ -335,23 +335,32 @@ void stabilize(ivec2 p,vec3 c,vec4 anchor,vec3 detail,float detail_conf,bool ful
         float agreement=(1-smoothstep(.05,.32,change))*smoothstep(.25,.9,old.a);
         alpha*=1-.32*fg_strength()*agreement*smoothstep(.45,.85,adaptive)*(1-smoothstep(.05,.32,abs(raw_l-h.x)));
     }
-    float margin=0.12+2*sqrt(max(anchor.a,0))+0.2*instability;
+    float fg_hold=fg_strength()*(1.-smoothstep(.05,.3,change))*smoothstep(.4,.95,old.a);
+    float margin=0.12+2*sqrt(max(anchor.a,0))+0.2*instability+0.28*fg_hold;
     vec3 carried=clamp(old.rgb,anchor.rgb-margin,anchor.rgb+margin);
     vec3 filtered=mix(carried,anchor.rgb,alpha);
     if(follow>0.) {
-        float dt=1.-pow(max(0.,1.-alpha),full?2.:1.65);
-        filtered=mix(filtered,motion_release(carried,anchor.rgb,c,dt),follow);
+        float move=smoothstep(1.,6.,motion);
+        float dt=1.-pow(max(0.,1.-alpha),mix(1.15,full?2.:1.65,move));
+        filtered=mix(filtered,motion_release(carried,anchor.rgb,c,dt,motion),follow);
     }
     if(!full&&trusted&&enabled(PREDICT)&&pc.samples>=2u)
         filtered+=vec3(alpha*predict_gain(h,change,old.a,anchor.a));
     if(trusted && stable_option(DERIVATIVE_LIMIT)) {
-        // Bound the first difference of the NR edit only. Real lighting
+        // Bound the first difference of the NR edit (luma and chroma). Real lighting
         // changes and unreliable motion release the bound immediately.
         float trust=smoothstep(.4,.95,old.a)*(1.-smoothstep(.06,.32,change));
-        float stepY=dot(filtered-old.rgb,kLuma);
-        float budget=.045+.12*clamp(pc.release_alpha,0.,1.);
-        float correction=clamp(stepY,-budget,budget)-stepY;
-        filtered+=vec3(correction*trust*fg_strength()*(1.-silhouette(p,vector_at(p))));
+        float weight=trust*fg_strength()*(1.-silhouette(p,vector_at(p)));
+        vec3 step_rgb=filtered-old.rgb;
+        float stepY=dot(step_rgb,kLuma);
+        float ra=clamp(pc.release_alpha,0.,1.);
+        float budgetY=.045+.12*ra;
+        float corrY=clamp(stepY,-budgetY,budgetY)-stepY;
+        vec3 chroma=step_rgb-vec3(stepY);
+        float c_mag=max(abs(chroma.r),max(abs(chroma.g),abs(chroma.b)));
+        float budgetC=.055+.12*ra;
+        vec3 corrC=chroma*(min(1.,budgetC/max(c_mag,1e-6))-1.);
+        filtered+=(vec3(corrY)+corrC)*weight;
     }
     if(!finite3(filtered)) filtered=vec3(0);
     float tone_conf=full?detail_conf:max(old.a,filled);

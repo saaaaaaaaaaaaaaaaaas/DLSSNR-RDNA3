@@ -204,10 +204,10 @@ def main():
         if (config.getint('Temporal','FGMode') != 2 or config.getint('Temporal','ReleaseMs') != 100 or
                 config.getfloat('Temporal','FGStabilityStrength') != 1.0):
             raise ValueError('incorrect XeFG defaults in ' + name)
-        for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'ForceDepthCapture', 'BackgroundLightingCache', 'DarkRegionConfidence', 'BidirectionalMotionValidation', 'TemporalDerivativeLimiter']:
+        for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'ForceDepthCapture', 'BackgroundLightingCache', 'DarkRegionConfidence', 'BidirectionalMotionValidation']:
             if config.getboolean('Temporal', key):
                 raise ValueError('unexpected temporal default for ' + key)
-        for key in ['HoleFill', 'NetworkHistory', 'NetworkHistoryFast', 'FusedHistory', 'NativeHistoryFilter', 'NativeMotionSampling', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard', 'DetailContinuity', 'AdaptiveNRTransition', 'DisocclusionProtection', 'TemporalPrediction', 'MotionCompensatedRelease', 'AdaptiveDarkeningLimit']:
+        for key in ['HoleFill', 'NetworkHistory', 'NetworkHistoryFast', 'FusedHistory', 'NativeHistoryFilter', 'NativeMotionSampling', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard', 'DetailContinuity', 'AdaptiveNRTransition', 'DisocclusionProtection', 'TemporalPrediction', 'MotionCompensatedRelease', 'TemporalDerivativeLimiter', 'AdaptiveDarkeningLimit']:
             if not config.getboolean('Temporal', key):
                 raise ValueError('missing temporal default for ' + key)
         if config.getboolean('RenoDX', 'NRDittoRelight'):

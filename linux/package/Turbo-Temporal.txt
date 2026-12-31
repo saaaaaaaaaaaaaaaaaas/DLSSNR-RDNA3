@@ -34,7 +34,7 @@ NGX provider. Auto applies one third of FGStabilityStrength at x2, two thirds at
 x3 and the full value at x4 or higher. Missing or expired provider data disables
 the effects. FGStabilityStrength accepts 0..1 and defaults to 1.0.
 
-Six effects default on. Edit individual switches in [Temporal].
+Seven effects default on. Edit individual switches in [Temporal].
 DetailContinuity preserves compatible texture when confidence drops.
 AdaptiveNRTransition smooths lighting and detail on a full NR refresh.
 DisocclusionProtection rejects uncertain detail at motion boundaries. Enable
@@ -45,8 +45,9 @@ It can increase error when lighting fluctuates. Test separately.
 To restore the motion preset, select Apply XeFG motion settings in NR Control.
 This sets Auto, strength 1, Release 100 ms, two histories, shadow guards and
 native history/motion/depth filters. It enables the four effects above plus
-MotionCompensatedRelease and AdaptiveDarkeningLimit. The other four effects
-remain available through the INI. The interval and depth capture stay unchanged.
+MotionCompensatedRelease, TemporalDerivativeLimiter and AdaptiveDarkeningLimit.
+The other three effects remain available through the INI. The interval and depth
+capture stay unchanged.
 
 BackgroundLightingCache samples compatible lighting from the older history.
 It needs two histories, HoleFill, depth and a positive depth tolerance.
@@ -55,7 +56,7 @@ Use ReleaseMs above zero. Dark lighting responds more slowly.
 DarkRegionConfidence tolerates small chroma noise in moving shadows.
 BidirectionalMotionValidation estimates inverse motion from the available
 backward vectors and reduces detail trust at conflicting correspondences.
-TemporalDerivativeLimiter limits abrupt changes in the NR lighting correction.
+TemporalDerivativeLimiter limits abrupt changes in the NR lighting and color correction.
 AdaptiveDarkeningLimit weakens uncertain darkening at moving edges and holes.
 
 None of these settings changes Interval or invokes extra NR evaluations.

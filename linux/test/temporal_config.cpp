@@ -8,7 +8,7 @@ int main() {
     assert(t.release_ms == 100 && t.fg_mode == 2 && t.fg_strength == 1.f);
     assert(t.shadow_residual && t.noise_aware_history && t.dark_exposure_guard);
     assert(t.detail_continuity && t.adaptive_nr_transition && t.disocclusion_protection && t.temporal_prediction);
-    assert(t.motion_compensated_release && t.adaptive_darkening_limit);
+    assert(t.motion_compensated_release && t.temporal_derivative_limiter && t.adaptive_darkening_limit);
     nr::pe::parse_temporal_key(t,"releasems","901"); assert(t.release_ms==500);
     nr::pe::parse_temporal_key(t,"releasems","-1"); assert(t.release_ms==0);
     assert(t.native_history_filter && t.native_motion_sampling && !t.force_depth_capture && t.native_depth_selection);

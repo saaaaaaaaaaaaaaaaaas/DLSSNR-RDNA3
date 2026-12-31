@@ -672,7 +672,7 @@ inline void nav_foot(const std::vector<FootRow>& rows, const std::vector<std::st
     else for (const std::string& l : lines) ImGui::TextUnformatted(l.c_str());
 }
 // NR's GPU time a frame in its parts, summed over the layers that ran (each layer's: the Status page):
-// "NR: net 7.38ms / proc 0.26ms", "NR: -" while none runs
+// "NR: net 7.38ms / proc 0.26ms / total 7.64ms", "NR: -" while none runs
 inline std::string cost_text(const nr::control::Shared* s) {
     float total = 0.f, network = 0.f;
     bool ran = false;
@@ -686,8 +686,9 @@ inline std::string cost_text(const nr::control::Shared* s) {
             }
     }
     if (!ran) return tr("NR: -");
-    char t[64];
-    std::snprintf(t, sizeof t, tr("NR: net %.2fms / proc %.2fms"), double(network), double(std::max(total - network, 0.f)));
+    char t[96];
+    std::snprintf(t, sizeof t, tr("NR: net %.2fms / proc %.2fms / total %.2fms"),
+                  double(network), double(std::max(total - network, 0.f)), double(total));
     return t;
 }
 
@@ -1280,18 +1281,19 @@ inline void draw_network_options(nr::ini_edit::Ini& ini, const nr::control::Shar
                                    "ShadowResidual","NoiseAwareHistory","DarkExposureGuard",
                                    "NativeHistoryFilter","NativeMotionSampling","NativeDepthSelection",
                                    "DetailContinuity","AdaptiveNRTransition","DisocclusionProtection",
-                                   "TemporalPrediction","MotionCompensatedRelease","AdaptiveDarkeningLimit"})
+                                   "TemporalPrediction","MotionCompensatedRelease","TemporalDerivativeLimiter",
+                                   "AdaptiveDarkeningLimit"})
                 ini.set("Temporal",key,"1");
             for(const char* key : {"OpticalFlowLite","BlendHistories","MultiScale","MotionRefinement",
                                    "BackgroundLightingCache","DarkRegionConfidence",
-                                   "BidirectionalMotionValidation","TemporalDerivativeLimiter"})
+                                   "BidirectionalMotionValidation"})
                 ini.set("Temporal",key,"0");
             ini.set("Temporal","HistoryFrames","2");
             ini.set("Temporal","FGMode","2");
             ini.set("Temporal","FGStabilityStrength","1.0");
             ini.set("Temporal","ReleaseMs","100");
         }
-        help("Auto XeFG, strength 1, 100 ms release, two histories and six motion and lighting corrections. Keeps the NR interval. Replaces custom Temporal filter settings.");
+        help("Auto XeFG, strength 1, 100 ms release, two histories and seven motion and lighting corrections. Keeps the NR interval. Replaces custom Temporal filter settings.");
         if(ImGui::CollapsingHeader(tr("Capture and diagnostics##temporal"))) {
             ini_flag(ini,"Force depth capture","Temporal","ForceDepthCapture","0",
                      "Request game depth at D3D12 Present for Temporal. Adds depth copies and synchronization when needed.");

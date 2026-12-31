@@ -55,6 +55,32 @@ void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout old_layout,
     vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
+bool blit_general(const nrvk::Context& ctx, VkCommandBuffer cmd,
+                  const nrvk::Context::Image& src, nrvk::Context::Image& dst,
+                  VkImageLayout dst_from, VkFilter filter) {
+    const bool compute = nrvk::compute_only_recording();
+    const VkPipelineStageFlags stage = compute ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
+    const VkAccessFlags rd = compute ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_TRANSFER_READ_BIT;
+    const VkAccessFlags wr = compute ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier(cmd, src.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT, stage, rd);
+    barrier(cmd, dst.handle, dst_from, VK_IMAGE_LAYOUT_GENERAL,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, stage, wr);
+    VkImageBlit region{};
+    region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.srcOffsets[1] = {int32_t(src.w), int32_t(src.h), 1};
+    region.dstOffsets[1] = {int32_t(dst.w), int32_t(dst.h), 1};
+    const bool ok = nrvk::blit(ctx.physical, ctx.device, cmd, src.handle, src.format, VK_IMAGE_LAYOUT_GENERAL,
+                               dst.handle, dst.format, VK_IMAGE_LAYOUT_GENERAL, 1, &region, filter);
+    barrier(cmd, dst.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+            stage, wr, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    barrier(cmd, src.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+            stage, 0, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0);
+    dst.layout = VK_IMAGE_LAYOUT_GENERAL;
+    return ok;
+}
+
 // The aspects of a depth/stencil format (zero for a colour one). A barrier on
 // such an image has to name them all; a view that samples it names DEPTH only.
 VkImageAspectFlags depth_stencil_aspects(VkFormat f) {
@@ -647,6 +673,11 @@ struct Runtime::Impl {
     float net_ms{}, net_ms_avg{};
     bool slot_reconstructed[kTimingSlots]{};
     float reconstruction_ms{};
+    // 12-frame rolling window (lcm of 1..4) keeps amortized Net/N and Total
+    // free of cadence ripple across N=1..4 while still tracking changes quickly.
+    static constexpr uint32_t kTimingWindow = 12;
+    float win_gpu[kTimingWindow]{}, win_net[kTimingWindow]{};
+    uint32_t win_pos{}, win_count{};
     // Read the oldest slot in the ring, if its recording has finished. Called
     // once per recording, from the thread that records.
     void read_timing() {
@@ -661,22 +692,27 @@ struct Runtime::Impl {
         if (stamps[1] <= stamps[0]) return;
         gpu_ms = float(double(stamps[1] - stamps[0]) * timestamp_ns / 1e6);
         if(slot_reconstructed[oldest]) reconstruction_ms=gpu_ms;
-        if (slot_passes[oldest]) {
-            uint64_t net = 0;
-            for (uint32_t p = 0; p < slot_passes[oldest]; ++p)
-                if (stamps[3 + 2 * p] > stamps[2 + 2 * p]) net += stamps[3 + 2 * p] - stamps[2 + 2 * p];
-            net_ms = float(double(net) * timestamp_ns / 1e6);
-            net_ms_avg = net_ms_avg > 0.0f ? net_ms_avg + (net_ms - net_ms_avg) * 0.1f : net_ms;
-        }
         if (std::getenv("NR_LAYER_TIMING_DIAG"))
             for (uint32_t p = 0; p < slot_passes[oldest]; ++p)
                 nr::logf("[nr] timing runtime %p pass %u total %llu %llu network %llu %llu ns %.6f",
                          static_cast<void*>(this), p, (unsigned long long)stamps[0], (unsigned long long)stamps[1],
                          (unsigned long long)stamps[2 + 2 * p], (unsigned long long)stamps[3 + 2 * p], timestamp_ns);
-        // A plain exponential average. Ten frames is enough to stop the last
-        // digit dancing and short enough that a resolution change shows up
-        // immediately rather than being dragged in from before it.
-        gpu_ms_avg = gpu_ms_avg > 0.0f ? gpu_ms_avg + (gpu_ms - gpu_ms_avg) * 0.1f : gpu_ms;
+        if (slot_passes[oldest] || (split_timing && slot_reconstructed[oldest])) {
+            uint64_t net = 0;
+            for (uint32_t p = 0; p < slot_passes[oldest]; ++p)
+                if (stamps[3 + 2 * p] > stamps[2 + 2 * p]) net += stamps[3 + 2 * p] - stamps[2 + 2 * p];
+            net_ms = float(double(net) * timestamp_ns / 1e6);
+            win_gpu[win_pos] = gpu_ms;
+            win_net[win_pos] = net_ms;
+            win_pos = (win_pos + 1u) % kTimingWindow;
+            if (win_count < kTimingWindow) ++win_count;
+            double sg = 0.0, sn = 0.0;
+            for (uint32_t i = 0; i < win_count; ++i) { sg += win_gpu[i]; sn += win_net[i]; }
+            gpu_ms_avg = float(sg / double(win_count));
+            net_ms_avg = float(sn / double(win_count));
+        } else {
+            gpu_ms_avg = gpu_ms_avg > 0.0f ? gpu_ms_avg + (gpu_ms - gpu_ms_avg) * 0.1f : gpu_ms;
+        }
     }
     // ---- one temporal state per feature -------------------------------------
     //
@@ -2664,23 +2700,8 @@ bool Runtime::carry_history(VkCommandBuffer cmd, const Runtime& from, uint64_t f
         Impl::FeatureState& fs = it->second;
         if (fs.slot < 0) fs.slot = int(impl_->free_slot(cmd, &fs, t.hcur, ~0u));
         nrvk::Context::Image& dst = t.hist(uint32_t(fs.slot));
-        barrier(cmd, src.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-        barrier(cmd, dst.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_ACCESS_TRANSFER_WRITE_BIT);
-        VkImageBlit b{};
-        b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        b.srcOffsets[1] = {int32_t(src.w), int32_t(src.h), 1};
-        b.dstOffsets[1] = {int32_t(dst.w), int32_t(dst.h), 1};
         const VkFilter filter = impl_->filters_linearly(src.format) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-        nrvk::blit(s.ctx.physical, s.ctx.device, cmd, src.handle, src.format, VK_IMAGE_LAYOUT_GENERAL, dst.handle,
-                   dst.format, VK_IMAGE_LAYOUT_GENERAL, 1, &b, filter);
-        barrier(cmd, dst.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-        barrier(cmd, src.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0);
+        if (!blit_general(s.ctx, cmd, src, dst, VK_IMAGE_LAYOUT_GENERAL, filter)) return false;
         fs.cleared = true;
         fs.latch = true;
         fs.estimated_previous = false; // DRS carried network history only
@@ -2701,24 +2722,8 @@ bool Runtime::carry_history(VkCommandBuffer cmd, const Runtime& from, uint64_t f
     const bool bound = impl_->bound_feature == feature;
     nrvk::Context::Image& dst = bound ? t.hist(t.hcur) : fs.history;
     const VkImageLayout dst_from = bound || fs.cleared ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier(cmd, src.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-            VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-    barrier(cmd, dst.handle, dst_from, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_ACCESS_TRANSFER_WRITE_BIT);
-    VkImageBlit b{};
-    b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    b.srcOffsets[1] = {int32_t(src.w), int32_t(src.h), 1};
-    b.dstOffsets[1] = {int32_t(dst.w), int32_t(dst.h), 1};
     const VkFilter filter = impl_->filters_linearly(src.format) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    nrvk::blit(s.ctx.physical, s.ctx.device, cmd, src.handle, src.format, VK_IMAGE_LAYOUT_GENERAL, dst.handle, dst.format,
-               VK_IMAGE_LAYOUT_GENERAL, 1, &b, filter);
-    barrier(cmd, dst.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-    barrier(cmd, src.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0);
-    dst.layout = VK_IMAGE_LAYOUT_GENERAL;
+    if (!blit_general(s.ctx, cmd, src, dst, dst_from, filter)) return false;
     if (!bound) fs.cleared = true;
     // The feature goes on as it was: history consumed, the noise counter where it was.
     fs.latch = true;
@@ -3200,8 +3205,9 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if(!state) state=std::make_unique<SeamlessHistory>();
         seamless=state.get();
         seamless->idle_frames=0;
-        const std::array<float,7> settings{float(c.style),c.local_tone,c.local_structure,c.skin_structure,
-                                         float(c.automatic_mask),float(c.seed_fixed),c.history_strength};
+        const std::array<float,9> settings{float(c.style),c.local_tone,c.local_structure,c.skin_structure,
+                                         float(c.automatic_mask),float(c.seed_fixed),c.history_strength,
+                                         c.intensity,float(style_grade_active())};
         if(seamless->settings!=settings) seamless->have=false;
         seamless->settings=settings;
         auto& cadence=impl_->seamless_clock?impl_->seamless_clock->features[temporal->feature]:seamless->cadence;
@@ -3830,6 +3836,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
 #endif
     NetworkSplit* cut = split;
     uint32_t executed_network=0;
+    bool style_grade_used=false;
     for (uint32_t pass = 0; pass < (reuse_skip ? 0u : passes); ++pass) {
         ++executed_network;
         ColourFrame shot_in{}, shot_out{};
@@ -3881,6 +3888,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
                 uint32_t w_off = 0;
                 std::memcpy(&w_off, static_cast<const uint8_t*>(push) + sizeof(PushFSwin) + sizeof(PushUps), 4);
                 if (w_off & 0x30000000u) {
+                    style_grade_used = true;
                     if (!set) set = use->set;
                     if (use == impl_->graph_post) use = &impl_->post_grade;
                     else if (use == &t.post) use = &t.post_grade;
@@ -3943,6 +3951,16 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if(executed_network) ++impl_->temporal_full; else ++impl_->temporal_reconstructed;
         if(executed_network != (reuse_skip?0u:1u)) ++impl_->temporal_unexpected;
         seamless->finish(cmd,seamless_push,!reuse_skip);
+        // Feed the stabilized full-frame composition back into the network's history
+        // anchor on non-8-bit targets at intensity 1 without Style grade.
+        if(!reuse_skip && executed_network && temporal && t.pingpong &&
+           (seamless->options & SeamlessHistory::network) && !stored &&
+           !impl_->round_u8 && !c.temporal.confidence && c.intensity == 1.0f && !style_grade_used) {
+            auto& dst = t.hist(t.hwrite);
+            if(s.surf0.w == dst.w && s.surf0.h == dst.h &&
+               !blit_general(s.ctx, cmd, s.surf0, dst, VK_IMAGE_LAYOUT_GENERAL, VK_FILTER_NEAREST))
+                throw std::runtime_error("Temporal history write-back failed");
+        }
         if(c.reconstruction_timestamp) c.reconstruction_timestamp(cmd,false);
         info.reused=reuse_skip;
     }

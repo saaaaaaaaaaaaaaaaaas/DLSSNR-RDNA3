@@ -32,9 +32,9 @@ for name, method in [('optiscaler', 0), ('optiscaler-renodx', 0), ('addon', 1)]:
     assert cfg.getint('Temporal','FGMode') == 2, name
     assert cfg.getfloat('Temporal','FGStabilityStrength') == 1.0, name
     assert cfg.getint('Temporal','ReleaseMs') == 100, name
-    for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'ForceDepthCapture', 'BackgroundLightingCache', 'DarkRegionConfidence', 'BidirectionalMotionValidation', 'TemporalDerivativeLimiter']:
+    for key in ['BlendHistories', 'MotionRefinement', 'MultiScale', 'ForceDepthCapture', 'BackgroundLightingCache', 'DarkRegionConfidence', 'BidirectionalMotionValidation']:
         assert not cfg.getboolean('Temporal', key), (name,key)
-    for key in ['HoleFill', 'NetworkHistory', 'NetworkHistoryFast', 'FusedHistory', 'NativeHistoryFilter', 'NativeMotionSampling', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard', 'DetailContinuity', 'AdaptiveNRTransition', 'DisocclusionProtection', 'TemporalPrediction', 'MotionCompensatedRelease', 'AdaptiveDarkeningLimit']:
+    for key in ['HoleFill', 'NetworkHistory', 'NetworkHistoryFast', 'FusedHistory', 'NativeHistoryFilter', 'NativeMotionSampling', 'NativeDepthSelection', 'ShadowResidual', 'NoiseAwareHistory', 'DarkExposureGuard', 'DetailContinuity', 'AdaptiveNRTransition', 'DisocclusionProtection', 'TemporalPrediction', 'MotionCompensatedRelease', 'TemporalDerivativeLimiter', 'AdaptiveDarkeningLimit']:
         assert cfg.getboolean('Temporal', key), (name,key)
     for key in ['AdaptiveChroma', 'HybridLighting', 'PhaseCorrection', 'AdaptiveFill', 'TemporalDetail', 'ReactiveMask', 'VarianceClipping', 'DetailRecovery', 'GlobalPhase']:
         assert not cfg.has_option('Temporal', key), name

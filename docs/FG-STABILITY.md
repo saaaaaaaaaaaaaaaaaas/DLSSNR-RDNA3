@@ -2,16 +2,18 @@
 
 This local experiment changes the reconstructed inputs to a frame generator.
 The generator still owns interpolation. Full NR runs on the original N2, N3
-or N4 schedule. The changes reuse existing images, statistics, push constants
-and dispatches. The new switches do not feed corrections into the learned
-Pre/Post history or change any INT4 layers.
+or N4 schedule. The stability filters reuse existing images, statistics, push constants and
+dispatches. When NetworkHistory is enabled on non-8-bit targets at intensity 1
+without Style grading, an additional full-frame blit writes the stabilized
+full-frame composition back into the network history anchor so Pre/Post history
+stays aligned with SeamlessHistory; INT4 layers are unchanged.
 
 ## Setup
 
 New installations use Auto, strength 1.0, Release 100 ms and two histories at N2.
 Apply XeFG motion settings in Temporal Reconstruction restores the motion preset
 while keeping the selected interval and depth capture. Explicit INI values take
-precedence. Missing keys inherit the new defaults. Auto gates the six FG effects.
+precedence. Missing keys inherit the new defaults. Auto gates the seven FG effects.
 The shadow guards, native filters and Release also apply without FG.
 Use Manual (FGMode=1) to test with or without FG. Auto (FGMode=2) needs fresh
 XeSS MFG provider reports through the OptiScaler NGX hook. It scales strength
@@ -50,8 +52,8 @@ to warm up before comparing. No adaptive interval or extra inference is used.
 
 Expand **Frame generation** for mode and strength. **Apply XeFG motion settings**
 selects automatic detection, strength 1, 100 ms release, two histories and
-mask 559 (the original four plus motion-compensated release and adaptive
-darkening limit). Individual switches remain in the INI.
+mask 815 (the original four plus motion-compensated release, temporal
+derivative limiter and adaptive darkening limit). Individual switches remain in the INI.
 
 The moving 512×288 test used 24 real frames with Silver Ultra, Ditto 90%,
 four-pass extrapolation, stage intensity 2.41 and the local OptiScaler
@@ -68,7 +70,7 @@ advantage for either setting. This test excludes game SR and presentation.
 | MotionCompensatedRelease | 32 | With Release above zero, respond faster to chroma changes and slower to dark lighting changes on coherent surfaces. |
 | DarkRegionConfidence | 64 | Relax chroma rejection for low absolute noise with consistent motion. |
 | BidirectionalMotionValidation | 128 | Estimate inverse motion from backward vectors, check for collisions and reduce detail confidence. Two histories enable the previous vector check. |
-| TemporalDerivativeLimiter | 256 | Bound frame-to-frame changes in log lighting gain when input and motion agree. |
+| TemporalDerivativeLimiter | 256 | Bound frame-to-frame changes in log lighting and chroma gain when input and motion agree. |
 | AdaptiveDarkeningLimit | 512 | Attenuate uncertain darkening on reconstructed frames before final composition. |
 
 Use mask 15 for the original four switches or 1023 for all ten. All the

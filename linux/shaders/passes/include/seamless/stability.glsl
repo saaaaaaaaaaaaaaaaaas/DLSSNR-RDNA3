@@ -39,13 +39,13 @@ float shadow_trust(ivec2 p,vec3 c,vec3 previous) {
     return dark*agreement*(1.-silhouette(p,vector_at(p)))*fg_strength();
 }
 
-vec3 motion_release(vec3 old,vec3 target,vec3 c,float alpha) {
+vec3 motion_release(vec3 old,vec3 target,vec3 c,float alpha,float motion) {
     // Alpha already represents elapsed time. Split log gain into the
     // achromatic lighting term and two independent chromatic components.
     vec3 delta=target-old;
     float tone=dot(delta,kLuma);
     float remaining=clamp(1.-alpha,0.,1.);
     float lighting=1.-pow(remaining,mix(.65,1.,smoothstep(.04,.23,luma(c))));
-    float color=1.-pow(remaining,1.55);
+    float color=1.-pow(remaining,mix(1.25,1.55,smoothstep(1.,6.,motion)));
     return old+vec3(tone)*lighting+(delta-vec3(tone))*color;
 }
