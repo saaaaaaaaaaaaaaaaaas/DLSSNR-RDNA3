@@ -22,6 +22,23 @@ int main() {
         assert(chain.temporal_active == enabled);
         assert(chain.temporal_depth == (enabled && capture));
     }
+    {
+        FILE* f=std::fopen("temporal-roundtrip.ini","w");assert(f);
+        std::fprintf(f,"[Layer1]\nProcessing = wilsjo2\n");
+        std::fclose(f);
+        nr::pe::ChainConfig chain;
+        assert(nr::pe::read_chain("temporal-roundtrip.ini",chain));
+        assert(chain.temporal_active);
+        assert(!chain.temporal_depth);
+    }
+    {
+        FILE* f=std::fopen("temporal-roundtrip.ini","w");assert(f);
+        std::fprintf(f,"[Temporal]\nEnabled = 0\n[Temporal]\nEnabled = 1\nForceDepthCapture = 1\n");
+        std::fclose(f);
+        nr::pe::ChainConfig chain;
+        assert(nr::pe::read_chain("temporal-roundtrip.ini",chain));
+        assert(chain.temporal_active && chain.temporal_depth);
+    }
 #endif
     assert(t.history_frames==2&&!t.optical_flow_lite&&t.optical_flow_resolution==50);
     for(unsigned mask=0;mask<8192;mask++) for(int histories:{1,2})for(bool flow:{false,true})for(int resolution:{25,50,100}) {

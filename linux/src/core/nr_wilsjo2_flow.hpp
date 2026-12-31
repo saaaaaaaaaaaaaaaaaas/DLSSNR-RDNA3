@@ -106,12 +106,16 @@ public:
     virtual bool has(Mode mode) const = 0;
     // Whether Passes (fast)'s programs are there (true before the stage was made: they ship with it).
     virtual bool has_fast() const = 0;
+    // Whether causal Temporal reconstruction is active on this route (requires composed slot motion for Interleaved).
+    virtual bool temporal_active() const { return false; }
     // Whether Passes (fast) Interleaved's are (as has_fast) and the route takes NetCall::history.
     virtual bool compose_slot_motion() const { return false; }
     virtual bool has_il() const { return false; }
     // Whether the route's stage exists yet (the .asi routes make it at their first recording): before that, has() is
     // false for every program - not a missing program.
     virtual bool stage_made() const { return true; }
+    // Make the route's stage ahead of Interleaved's first-frame decision (no-op where the stage already exists).
+    virtual bool ensure_stage() { return stage_made(); }
     // Whether the network grades its answer by the Style ([Network] Style Grade).
     virtual bool style_graded() const { return false; }
     // Whether that grade is in closed form ([Network] Style Grade Acceleration): Interleaved's programs with it then.
@@ -121,7 +125,7 @@ public:
     virtual PassReady pass(uint32_t k, const PassControls& pc, uint32_t model_w, uint32_t model_h) = 0;
     // The passes from `from` on go (their models released).
     virtual void release_passes(size_t from) = 0;
-    // The network on one pass; 0 when it ran.
+    // The network on one pass; 0 when it ran, < 0 when passed through (building / declined), > 0 on failure.
     virtual int network(const NetCall& call) = 0;
     // Around the passes: what NR Control is told, and the run's state for the model calls.
     virtual void passes_begin(const FlowFacts&) {}
@@ -456,8 +460,8 @@ inline void release_from(FlowIo& io, FlowState& o, size_t from) {
 // those filled from the usable ones at the hole's depth), the pass's input = Base + the earlier passes' increments, its
 // history = what it would have written last frame, the network, then its new increment and the answer = Base + every
 // increment (into o.f_out). o.f_in holds the frame in 16-bit float at the model's extent (the network's input).
-inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings& s, const NetCall& tmpl, uint32_t mw,
-                   uint32_t mh, uint32_t n) {
+inline int il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings& s, const NetCall& tmpl, uint32_t mw,
+                  uint32_t mh, uint32_t n) {
     IlState1& L = o.il1;
     const bool depth = bool(f.depth), stable = il_preset(s) == 2u;
     IlPush ip{};
@@ -497,7 +501,29 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
     struct Use { uint32_t binding; Surf surf; bool storage; };
     const auto run = [&](uint32_t program, uint32_t step, const std::vector<Use>& uses, const void* push, uint32_t bytes,
                          uint32_t gx, uint32_t gy) {
-        for (const Use& u : uses) io.use(u.surf, u.storage ? Access::kWrite : Access::kRead);
+        // Coalesce per unique surface so dual-bound SRV+UAV surfaces transition once to kWrite instead of bouncing.
+        std::pair<Surf, bool> stack_merged[64];
+        std::vector<std::pair<Surf, bool>> heap_merged;
+        size_t merged_n = 0;
+        for (const Use& u : uses) {
+            if (!u.surf) continue;
+            bool found = false;
+            auto* data = heap_merged.empty() ? stack_merged : heap_merged.data();
+            for (size_t i = 0; i < merged_n; ++i) {
+                if (data[i].first.h == u.surf.h) { data[i].second = data[i].second || u.storage; found = true; break; }
+            }
+            if (!found) {
+                if (heap_merged.empty() && merged_n < 64) {
+                    stack_merged[merged_n++] = {u.surf, u.storage};
+                } else {
+                    if (heap_merged.empty()) heap_merged.assign(stack_merged, stack_merged + merged_n);
+                    heap_merged.push_back({u.surf, u.storage});
+                    ++merged_n;
+                }
+            }
+        }
+        const auto* data = heap_merged.empty() ? stack_merged : heap_merged.data();
+        for (size_t i = 0; i < merged_n; ++i) io.use(data[i].first, data[i].second ? Access::kWrite : Access::kRead);
         return io.record([&](VkCommandBuffer vk, Stage& stage, const FlowIo::ImageOf& image_of) {
             std::vector<Stage::FastImage> im;
             im.reserve(uses.size());
@@ -577,19 +603,21 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
         c.last = true;
         c.history = history ? L.hist : Surf{};
         c.external_history = !L.composed;
-        return io.network(c) == 0;
+        return io.network(c);
     };
-    if (depth) { L.dcur ^= 1u; if (!il(5u, 0u, false)) return false; L.depth_const = false; }
+    if (depth) { L.dcur ^= 1u; if (!il(5u, 0u, false)) return 1; L.depth_const = false; }
     else if (stable && !L.depth_const) {
-        if (!il(5u, 0u, false)) return false;
+        if (!il(5u, 0u, false)) return 1;
         L.dcur ^= 1u;
-        if (!il(5u, 0u, false)) return false;
+        if (!il(5u, 0u, false)) return 1;
         L.depth_const = true;
     }
     if (!L.valid) {
         L.lf_valid = false;
         for (uint32_t j = 0; j < n; ++j) {
-            if (!il(3u, j, false) || !il(0u, j, false) || !network(j, true, false) || !il(1u, j, false)) return false;
+            if (!il(3u, j, false) || !il(0u, j, false)) return 1;
+            if (const int rc = network(j, true, false); rc != 0) return rc;
+            if (!il(1u, j, false)) return 1;
             L.last[j] = 0;
         }
         L.valid = true;
@@ -610,18 +638,18 @@ inline bool il_run1(FlowIo& io, FlowState& o, const FlowFrame& f, const Settings
                 views.push_back({i<3?1+i:5+i,field,false});
                 views.push_back({i<3?4+i:10+i,field,true});
             }
-            if(!run(8,2,views,&mp,sizeof mp,(mw+15)/16,(mh+15)/16)) return false;
+            if(!run(8,2,views,&mp,sizeof mp,(mw+15)/16,(mh+15)/16)) return 1;
         }
-        if (!il(3u, slot, true)) return false;
+        if (!il(3u, slot, true)) return 1;
         moved = true;
-        if (!il(0u, slot, true) || !pyramid() || !il(4u, slot, true) || !network(slot, false, true))
-            return false;
-        if (stable) { L.lfcur ^= 1u; if (!il(6u, slot, false)) return false; L.lf_valid = true; }
-        if (!il(1u, slot, false)) return false;
+        if (!il(0u, slot, true) || !pyramid() || !il(4u, slot, true)) return 1;
+        if (const int rc = network(slot, false, true); rc != 0) return rc;
+        if (stable) { L.lfcur ^= 1u; if (!il(6u, slot, false)) return 1; L.lf_valid = true; }
+        if (!il(1u, slot, false)) return 1;
         L.last[slot] = L.frame++;
     }
     for (uint32_t k = 0; k < n && k < o.fresh.size(); ++k) o.fresh[k] = false;
-    return true;
+    return 0;
 }
 }  // namespace flow_detail
 
@@ -786,13 +814,15 @@ inline bool flow_run(FlowIo& io, FlowState& o, const FlowFrame& f, const Setting
     // them), its programs, and no peripheral compression (whose packed picture has no place for the increments). Without
     // one of them it does not run: one network pass, and NR Control says why (no other method in its place).
     const bool il_want = s.passes_mode == 1 && s.fast_method == 0;
-    // (the stage not made yet - the first frame on the .asi routes: nothing is missing; that frame runs one plain pass
-    // and says nothing)
+    // Make the stage before deciding il_on so .asi Interleaved never burns a plain pass on slot 0 first.
+    if (il_want && f.motion && f.fast_motion && !spatial && !io.stage_made() && !io.stage_failed())
+        (void)io.ensure_stage();
     const bool stage_made = io.stage_made();
     const uint8_t il_missing = !il_want ? 0u
                              : !f.motion || !f.fast_motion ? 1u
                              : spatial ? 2u
-                             : stage_made && (!io.has_il() || !io.has_fast() || !io.has(kHalfCopy)) ? 3u : 0u;
+                             : stage_made && (!io.has_il() || !io.has_fast() || !io.has(kHalfCopy) ||
+                                              (io.temporal_active() && !io.compose_slot_motion())) ? 3u : 0u;
     const bool il_on = il_want && !il_missing && stage_made;
     if (il_missing) {
         once(io, o.il_said, 10 + il_missing, il_missing == 1u ? "Passes (fast) Interleaved cannot run: no motion vectors (one network pass)"
@@ -1308,6 +1338,7 @@ inline bool flow_run(FlowIo& io, FlowState& o, const FlowFrame& f, const Setting
     call.proxy_curve = s.reversible_mode;
     Surf final_answer;   // the last pass's answer (9.3)
     bool all_ran = true;
+    bool pending = false;
     {
         FlowFacts facts;
         facts.hdr = !passthrough;
@@ -1335,8 +1366,9 @@ inline bool flow_run(FlowIo& io, FlowState& o, const FlowFrame& f, const Setting
             if (ready < requested || !il_ensure1(io, o.il1, model_w, model_h, ready, preset, cmodel_w, cmodel_h)) {
                 once(io, o.il_said, 2, "Passes (fast) Interleaved's textures could not be made; NR skips the frame");
                 all_ran = false;
-            } else if (!flow_detail::il_run1(io, o, f, s, call, model_w, model_h, ready)) {
-                once(io, o.il_said, 3, "Passes (fast) Interleaved could not be recorded; the frame is left as it came");
+            } else if (const int il_rc = flow_detail::il_run1(io, o, f, s, call, model_w, model_h, ready); il_rc != 0) {
+                if (il_rc < 0) pending = true;
+                else once(io, o.il_said, 3, "Passes (fast) Interleaved could not be recorded; the frame is left as it came");
                 o.il1.valid = false;
                 o.latch = true;
                 all_ran = false;
@@ -1383,12 +1415,14 @@ inline bool flow_run(FlowIo& io, FlowState& o, const FlowFrame& f, const Setting
             const int result = io.network(call);
             if (k > 0) io.use(clamp_image, Access::kWrite);
             if (result != 0) {
-                // a model pass failed: no answer this frame (the fork: no resolve); the packed model of spatial
-                // compression failing: the whole picture from the next frame
+                // a model pass failed or passed through while building: no answer this frame (the fork: no resolve);
+                // only a real failure disables spatial compression's packed model from the next frame.
                 all_ran = false;
                 final_answer = Surf{};
                 o.latch = true;   // its history starts again with the next run
-                if (spatial) {
+                if (result < 0) {
+                    pending = true;
+                } else if (spatial) {
                     o.spatial_failed = true;
                     once(io, o.said, 13, s.frame_reuse ? (o.reuse_failure = nr::frame_reuse::packed_eval) : "the spatial compression's model did not run; NR runs on the whole picture");
                 }
@@ -1400,7 +1434,8 @@ inline bool flow_run(FlowIo& io, FlowState& o, const FlowFrame& f, const Setting
         io.passes_end();
     }
     if (!final_answer) {
-        once(io, o.said, 5, "the model's evaluate failed; the frame is left as it came");
+        if (fast_on && !plain) o.fast_history.valid = false;
+        if (!pending) once(io, o.said, 5, "the model's evaluate failed; the frame is left as it came");
         return false;   // no answer: the latch stays set (step 13), nothing is composed
     }
     if (fast_on && !plain) {   // the answer strengthened in place; with feedback the input given back and the edit kept

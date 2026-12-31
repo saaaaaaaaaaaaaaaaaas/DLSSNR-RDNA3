@@ -567,30 +567,41 @@ void latency_facts(uint32_t al_state, float period_ms, float latency_ms, uint32_
 }
 
 void layer_ran(int number, uint32_t processing, uint32_t placement, uint32_t state, const char* note) {
+    char written[128] = {};
     {   // a layer the chain no longer has (a Present that waited for its slot while the chain changed): no row again
         std::lock_guard<std::mutex> g(g_chain_lock);
         if (g_chain_known && std::find(g_chain.begin(), g_chain.end(), number) == g_chain.end()) return;
         if (std::find(g_frame_layers.begin(),g_frame_layers.end(),number)==g_frame_layers.end()) g_frame_layers.push_back(number);
+        nr::control::Shared* s = shared();
+        if (!s) s = page();
+        nr::control::LayerStatus* r = row_of(s, number, true);
+        if (!r) return;
+        if (r->processing != processing || r->placement != placement) {   // another processing / place: the old readings go
+            const uint32_t n = r->number;
+            std::memset(r, 0, sizeof *r);
+            r->number = n;
+            r->net = nr::control::kNoNet;
+        }
+        r->processing = processing;
+        r->placement = placement;
+        r->state = state;
+        if (state != 1u) r->gpu_ms = r->network_ms = 0.f;
+        std::snprintf(r->note, sizeof r->note, "%s", note ? note : "");
+        r->updated = uint32_t(GetTickCount64());
+        std::snprintf(written, sizeof written, "%s", r->note);
     }
-    nr::control::Shared* s = shared();
-    if (!s) s = page();
-    nr::control::LayerStatus* r = row_of(s, number, true);
-    if (!r) return;
-    if (r->processing != processing || r->placement != placement) {   // another processing / place: the old readings go
-        const uint32_t n = r->number;
-        std::memset(r, 0, sizeof *r);
-        r->number = n;
-        r->net = nr::control::kNoNet;
-    }
-    r->processing = processing;
-    r->placement = placement;
-    r->state = state;
-    if (state != 1u) r->gpu_ms = r->network_ms = 0.f;
-    std::snprintf(r->note, sizeof r->note, "%s", note ? note : "");
-    r->updated = uint32_t(GetTickCount64());
     // a skip with no run after it is a state (the run's own result comes through report()); the place noted before a
     // run (state 1, "not recorded yet") is not
-    if (state == 3u && std::strcmp(r->note, "not recorded yet") != 0) nr::pe::events::layer_state(number, state, r->note);
+    if (state == 3u && std::strcmp(written, "not recorded yet") != 0) nr::pe::events::layer_state(number, state, written);
+}
+
+bool layer_has_wait_note(int number) {
+    std::lock_guard<std::mutex> g(g_chain_lock);
+    nr::control::Shared* s = shared();
+    if (!s) s = page();
+    const nr::control::LayerStatus* r = row_of(s, number, false);
+    if (!r) return false;
+    return r->state == 2u || (r->state == 3u && r->note[0] != 0 && std::strcmp(r->note, "not recorded yet") != 0);
 }
 
 namespace {
@@ -619,45 +630,51 @@ void report(const Status& st) {
         nr::pe::screenshot::request();
     }
     const uint64_t now = GetTickCount64();
+    bool emit_event = false;
+    uint32_t event_state = 0;
+    char event_note[128] = {};
     {   // a run of a layer the chain no longer has (a frame in flight at the change): dropped, its row stays emptied
         std::lock_guard<std::mutex> g(g_chain_lock);
         if (g_chain_known && st.layer > 0 && std::find(g_chain.begin(), g_chain.end(), st.layer) == g_chain.end()) return;
         if (std::find(g_frame_layers.begin(),g_frame_layers.end(),st.layer)==g_frame_layers.end()) g_frame_layers.push_back(st.layer);
-    }
-    if (nr::control::LayerStatus* r = row_of(s, st.layer, true)) {   // a layer's row: every run
-        r->state = !st.nr_on ? 3u : st.building && !st.ran ? 2u : st.waiting ? 3u : 1u;
-        if (!st.nr_on) std::snprintf(r->note, sizeof r->note, "%s", NR_N("NR is off (toggle key)"));
-        else if (st.waiting) std::snprintf(r->note, sizeof r->note, "%s", st.waiting_why.c_str());
-        else r->note[0] = 0;
-        r->net = st.net_running < 0 ? nr::control::kNoNet : uint32_t(st.net_running);
-        r->width = st.width; r->height = st.height;
-        r->nr_width = st.nr_width; r->nr_height = st.nr_height;
-        r->passes = st.passes;
-        r->fast_passes = st.fast_passes; r->motion = st.motion;
-        if (r->state == 1u && st.spatial_missing)
-            std::snprintf(r->note, sizeof r->note, "%s", nr::control::kSpatialMissingNote);
-        else if (r->state == 1u && st.il_missing)
-            std::snprintf(r->note, sizeof r->note, "%s", nr::control::il_missing_note(st.il_missing));
-        else if (r->state == 1u && st.fast_fallback)
-            std::snprintf(r->note, sizeof r->note, "%s", nr::control::fast_fallback_note(st.fast_fallback_spatial));
-        r->gpu_ms = st.gpu_ms; r->network_ms = st.network_ms;
-        if (st.reuse == 2u) {
-            r->state = 3u;
-            r->passes = 0;
-            r->network_ms = 0.f;
-            std::snprintf(r->note, sizeof r->note, "%s", st.reuse_note.c_str());
+        if (nr::control::LayerStatus* r = row_of(s, st.layer, true)) {   // a layer's row: every run
+            r->state = !st.nr_on ? 3u : st.building && !st.ran ? 2u : st.waiting ? 3u : 1u;
+            if (!st.nr_on) std::snprintf(r->note, sizeof r->note, "%s", NR_N("NR is off (toggle key)"));
+            else if (st.waiting) std::snprintf(r->note, sizeof r->note, "%s", st.waiting_why.c_str());
+            else r->note[0] = 0;
+            r->net = st.net_running < 0 ? nr::control::kNoNet : uint32_t(st.net_running);
+            r->width = st.width; r->height = st.height;
+            r->nr_width = st.nr_width; r->nr_height = st.nr_height;
+            r->passes = st.passes;
+            r->fast_passes = st.fast_passes; r->motion = st.motion;
+            if (r->state == 1u && st.spatial_missing)
+                std::snprintf(r->note, sizeof r->note, "%s", nr::control::kSpatialMissingNote);
+            else if (r->state == 1u && st.il_missing)
+                std::snprintf(r->note, sizeof r->note, "%s", nr::control::il_missing_note(st.il_missing));
+            else if (r->state == 1u && st.fast_fallback)
+                std::snprintf(r->note, sizeof r->note, "%s", nr::control::fast_fallback_note(st.fast_fallback_spatial));
+            r->gpu_ms = st.gpu_ms; r->network_ms = st.network_ms;
+            if (st.reuse == 2u) {
+                r->state = 3u;
+                r->passes = 0;
+                r->network_ms = 0.f;
+                std::snprintf(r->note, sizeof r->note, "%s", st.reuse_note.c_str());
+            }
+            r->reuse = st.reuse; r->reuse_share = st.reuse_share;
+            std::snprintf(r->reuse_note, sizeof r->reuse_note, "%s", st.reuse_note.c_str());
+            r->updated = uint32_t(now);
+            emit_event = true;
+            event_state = r->state;
+            std::snprintf(event_note, sizeof event_note, "%s", r->note);
+            if (uint32_t(now) - r->panel_at >= 250u) {   // its engine data, four times a second
+                r->panel_at = uint32_t(now);
+                const size_t lines = std::min<size_t>(st.panel.size(), nr::control::kPanelLines);
+                for (size_t i = 0; i < lines; ++i) std::snprintf(r->panel[i], sizeof r->panel[i], "%s", st.panel[i].c_str());
+                r->panel_lines = uint32_t(lines);
+            }
         }
-        r->reuse = st.reuse; r->reuse_share = st.reuse_share;
-        std::snprintf(r->reuse_note, sizeof r->reuse_note, "%s", st.reuse_note.c_str());
-        r->updated = uint32_t(now);
-        nr::pe::events::layer_state(st.layer, r->state, r->note);
-        if (uint32_t(now) - r->panel_at >= 250u) {   // its engine data, four times a second
-            r->panel_at = uint32_t(now);
-            const size_t lines = std::min<size_t>(st.panel.size(), nr::control::kPanelLines);
-            for (size_t i = 0; i < lines; ++i) std::snprintf(r->panel[i], sizeof r->panel[i], "%s", st.panel[i].c_str());
-            r->panel_lines = uint32_t(lines);
-        }
     }
+    if (emit_event) nr::pe::events::layer_state(st.layer, event_state, event_note);
     if (st.vram_known) {
         s->vram_process_kib = uint32_t(st.vram_usage >> 10);
         s->vram_budget_kib = uint32_t(st.vram_budget >> 10);

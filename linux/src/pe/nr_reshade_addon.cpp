@@ -3221,6 +3221,9 @@ bool run_layers(effect_runtime* rt, nr::pe::Session& s, const nr::pe::Session::R
             }
             nr::Controls c = l.cfg.controls;
             c.preprocess = controls.preprocess;
+            c.temporal = controls.temporal;
+            c.reuse_every = controls.reuse_every;
+            c.reuse_gate = controls.reuse_gate;
             // the wilsjo2 processing (nr_wilsjo2_flow.hpp) around a network-only run, as RenoDX's
             const nr::wilsjo2::Settings ws = w2_settings(c, l.cfg);
             nr::pe::Session::Wilsjo2Frame wf;

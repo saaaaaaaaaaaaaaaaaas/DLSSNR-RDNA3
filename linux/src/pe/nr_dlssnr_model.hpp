@@ -22,6 +22,7 @@
 
 #include "nr_ngx_abi.hpp"
 
+#include <cstdint>
 #include <functional>
 
 struct ID3D12Device;
@@ -59,6 +60,7 @@ struct Rect {
 
 // One live feature. Opaque: a handle to the caller, a struct to this file.
 struct Feature;
+uint64_t feature_id(const Feature* feature);
 
 // ---------------------------------------------------------------------------------------------
 // The caller's parameter block.
@@ -95,7 +97,8 @@ int evaluate_d3d12(ID3D12GraphicsCommandList* cmd, Feature* feature, void* param
                    ID3D12Resource* color, ID3D12Resource* depth, ID3D12Resource* motion,
                    ID3D12Resource* output, unsigned int width, unsigned int height,
                    const Rect& depth_rect, const Rect& motion_rect, int depth_inverted, int reset,
-                   const Controls6& controls, float mv_scale_x, float mv_scale_y);
+                   const Controls6& controls, float mv_scale_x, float mv_scale_y,
+                   bool* ran_out = nullptr);
 
 void release_d3d12(Feature* feature);
 

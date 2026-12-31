@@ -298,11 +298,17 @@ public:
     }
     bool has(w2::Mode mode) const override { return g_stage && g_stage->has(mode); }
     bool has_fast() const override { return !g_stage || g_stage->has_fast(); }
+    bool temporal_active() const override { return nr::dlssnr::temporal_enabled(); }
     bool compose_slot_motion() const override {
         return g_stage && g_stage->has_il_motion() && nr::dlssnr::temporal_enabled();
     }
     bool has_il() const override { return !g_stage || g_stage->has_il(); }
     bool stage_made() const override { return g_stage != nullptr; }
+    bool ensure_stage() override {
+        if (g_stage) return true;
+        if (g_stage_retry.blocked()) return false;
+        return record([](VkCommandBuffer, w2::Stage&, const ImageOf&) { return true; }) && g_stage != nullptr;
+    }
     bool style_graded() const override {
         bool on = false;
         nr::dlssnr::with_d3d12_session([&](nr::pe::Session& s) { on = s.style_grade_active(); });
@@ -336,11 +342,13 @@ public:
         auto c = call;
         c.use_slot_motion();
         namespace route = nr::pe::renodx_route;
-        {   // (a dynamic resolution) its input larger than the picture (our surfaces made for a range of sizes): the picture's extent
+        {   // (a dynamic resolution) any surface larger than the picture (our surfaces made for a range of sizes): the picture's extent
             route::Frame rf = rf_;
-            if (auto* in = static_cast<ID3D12Resource*>(c.input.h)) {
-                const D3D12_RESOURCE_DESC d = in->GetDesc();
-                if (uint64_t(c.width) < d.Width || c.height < d.Height) { rf.picture_width = c.width; rf.picture_height = c.height; }
+            for (void* p : {c.input.h, c.output.h, c.history.h}) {
+                if (auto* res = static_cast<ID3D12Resource*>(p)) {
+                    const D3D12_RESOURCE_DESC d = res->GetDesc();
+                    if (uint64_t(c.width) < d.Width || c.height < d.Height) { rf.picture_width = c.width; rf.picture_height = c.height; break; }
+                }
             }
             route::begin_run(rf);
         }
@@ -348,14 +356,19 @@ public:
         route::HistoryRef hist;
         hist.d3d12 = c.history.h;   // (Interleaved: our resource, in UNORDERED_ACCESS)
         hist.raw = c.raw;
+        hist.interleaved_slot = c.interleaved_slots ? c.pass : 0u;
+        hist.interleaved_slots = c.interleaved_slots;
+        hist.temporal_slots = c.interleaved_slots ? c.interleaved_slots : std::max(1u, facts_.passes);
+        hist.temporal_parent = !o_.models.empty() && o_.models[0] ? nr::dlssnr::feature_id(o_.models[0]) : 0u;
         route::CallHistory history(hist);
+        bool ran = false;
         const int result = nr::dlssnr::evaluate_d3d12(
             cmd_, o_.models[c.pass], nullptr, static_cast<ID3D12Resource*>(c.input.h), static_cast<ID3D12Resource*>(c.depth.h),
             static_cast<ID3D12Resource*>(c.motion.h), static_cast<ID3D12Resource*>(c.output.h), c.width, c.height,
             rect(c.depth_rect), rect(c.motion_rect), c.depth_inverted ? 1 : 0, c.reset ? 1 : 0,
-            controls_of(c.controls, c.noise_every_frame, c.proxy_curve, c.last), c.mv_x, c.mv_y);
+            controls_of(c.controls, c.noise_every_frame, c.proxy_curve, c.last), c.mv_x, c.mv_y, &ran);
         route::end_run();
-        return result == int(NVSDK_NGX_Result_Success) ? 0 : 1;
+        return result != int(NVSDK_NGX_Result_Success) ? 1 : ran ? 0 : -1;
     }
     void passes_begin(const w2::FlowFacts& x) override {
         namespace route = nr::pe::renodx_route;
@@ -380,6 +393,7 @@ public:
     void run_begin(VkCommandBuffer vk, const w2::Image& frame, bool hdr) override {
         session_->set_call_layer(nr::pe::renodx_route::call_layer());   // the run's whole time, for NR Control
         session_->outer_begin(vk);
+        outer_opened_ = true;
         // F5 (nr_screenshot.hpp): the frame before this layer's NR, while a capture is armed
         // (a Present whose screenshot pairs the frame that frame reuse shows with its input takes the pair itself)
         if (!nr::frame_pair::Observation::current)
@@ -390,12 +404,18 @@ public:
         session_->set_call_layer(nr::pe::renodx_route::call_layer());
         if (o_.capture_layer) { session_->capture_end(vk, frame.image, frame.layout); o_.capture_layer = false; }   // and after it
         session_->outer_end(vk);
+        outer_opened_ = false;
     }
     void finish() override {
         for (auto& [r, st] : states_) { transition(cmd_, r, st.now, st.home); st.now = st.home; }
-        if (o_.capture_layer) {
-            nr::dlssnr::with_d3d12_session([](nr::pe::Session& s) { s.capture_abort(); });
+        if (o_.capture_layer || outer_opened_) {
+            const bool cap = o_.capture_layer, outer = outer_opened_;
+            nr::dlssnr::with_d3d12_session([&](nr::pe::Session& s) {
+                if (cap) s.capture_abort();
+                if (outer) s.outer_abort();
+            });
             o_.capture_layer = false;
+            outer_opened_ = false;
         }
     }
     void say(const char* text) override { log("[nr] wilsjo2 style: %s", text); }
@@ -423,6 +443,7 @@ private:
     DXGI_FORMAT frame_ = DXGI_FORMAT_UNKNOWN;
     std::map<ID3D12Resource*, State> states_;
     nr::pe::Session* session_ = nullptr;
+    bool outer_opened_ = false;
     std::optional<nr::pe::renodx_route::CallStyle> style_;
     nr::pe::renodx_route::Wilsjo2Facts facts_;
     std::optional<nr::pe::renodx_route::CallWilsjo2> told_;

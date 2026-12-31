@@ -117,6 +117,8 @@ int call_network();
 struct HistoryRef {
     void* d3d12 = nullptr; uint64_t vk_image = 0; uint32_t vk_format = 0, width = 0, height = 0;
     bool raw = false;   // the network plain (Intensity 1, no Style grade): the layer composes them
+    uint32_t interleaved_slot = 0, interleaved_slots = 0, temporal_slots = 0;
+    uint64_t temporal_parent = 0;
 };
 struct CallHistory {
     explicit CallHistory(const HistoryRef& h);

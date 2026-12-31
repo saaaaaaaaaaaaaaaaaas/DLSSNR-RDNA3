@@ -1497,9 +1497,11 @@ bool read_chain(const std::string& path, ChainConfig& out) {
     };
     ChainConfig c;
 #if NR_ARCH_RDNA3
-    if (const auto* r = section("temporal")) {
+    {
         TemporalSettings t;
-        for (const auto& [key, value] : *r) parse_temporal_key(t, lower(key), value);
+        for (const auto& s : sections)
+            if (s.first == "temporal")
+                for (const auto& [key, value] : s.second) parse_temporal_key(t, lower(key), value);
         c.temporal_active = t.enabled && t.interval >= 2;
         c.temporal_depth = c.temporal_active && t.force_depth_capture;
     }

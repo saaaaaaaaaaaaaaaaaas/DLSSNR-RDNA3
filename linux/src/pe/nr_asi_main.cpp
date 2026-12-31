@@ -335,6 +335,7 @@ struct LayerState {
     nr::pe::Processing processing = nr::pe::Processing::kRenoDX;
     Feature* nr[2] = {};                    // RenoDX: the model's feature for each placement: 0 after, 1 before
     nr::asi::Wilsjo2Owner* w2[2] = {};      // wilsjo2: its state for each placement
+    uint64_t last_eval[2] = {};             // last evaluation this placement ran on (0 after, 1 before)
 };
 void release_layer(LayerState& l) {
     for (Feature*& f : l.nr)
@@ -2916,7 +2917,8 @@ void present_layers(IDXGISwapChain* sc, ID3D12CommandQueue* queue, bool top, con
             // game hands it, e.g. DLSS-G -> OptiScaler's XeFG): run once a game frame, every generated frame was shown
             // without NR, so the alternating frames can show different NR strength.
             bool generated = false;
-            if (!g && multiplier > 1u && pl.consumed && g_present.presents - pl.consumed_present <= multiplier + 1u)
+            const bool temporal_real_only = chain->temporal_active && !layer.w2.frame_reuse && !age.gathering();
+            if (!g && !temporal_real_only && multiplier > 1u && pl.consumed && g_present.presents - pl.consumed_present <= multiplier + 1u)
                 for (uint32_t k = 0; k < kD12GuideSets; ++k) {
                     GuideSet& gs = g_present.sets[k];
                     if (gs.serial == pl.consumed && ordered[k] && fresh(gs) && (gs.depth || layer.w2.frame_reuse || age.gathering())) { g = &gs; generated = true; }
@@ -3002,7 +3004,8 @@ void present_layers(IDXGISwapChain* sc, ID3D12CommandQueue* queue, bool top, con
             pl.w2_reset = !done_run;
             // a frame reuse group's member without the game's depth (wilsjo2 needs it): its group runs, it passes the anchor
             if (done_run && age.gathering() && !layer.w2.frame_reuse && !g->depth) layer_note(layer, 2, 3, "waits for the game's depth");
-            if (!done_run) layer_note(layer, 2, 3, "its run could not be recorded (see the log)");
+            if (!done_run && !nr::pe::control::layer_has_wait_note(row_number(layer)))
+                layer_note(layer, 2, 3, "its run could not be recorded (see the log)");
             ran |= done_run;
             return;
         }
@@ -5942,7 +5945,7 @@ NVSDK_NGX_Result NR_NGX_MSABI hk_evaluate(ID3D12GraphicsCommandList* cmd, const 
         const char* note = want_before && !b ? "after the upscaler: this frame does not allow before" : "";
         layer_note(l, b ? 1u : 0u, wilsjo2 && !nr_on ? 3u : 1u, wilsjo2 && !nr_on ? "NR is off (toggle key)" : note);
     }
-    const nr::asi::Wilsjo2Frame wf = wilsjo2_frame(p, f, st);
+    nr::asi::Wilsjo2Frame wf = wilsjo2_frame(p, f, st);
     const uint32_t evaluated_feature = h->Id;
     const uint64_t previous_guide = g_present.serial;
     g_present.wanted = present_wanted;
@@ -6013,9 +6016,14 @@ NVSDK_NGX_Result NR_NGX_MSABI hk_evaluate(ID3D12GraphicsCommandList* cmd, const 
                     nr::pe::renodx_route::CallNetwork network(l->network);
                     nr::pe::renodx_route::CallLayer number(row_number(*l));
                     nr::asi::Wilsjo2Frame wr = wf;
-                    wr.reset = wr.reset || hold_released(row_number(*l));
+                    wr.reset = wr.reset || hold_released(row_number(*l)) ||
+                               (ls.last_eval[1] && ls.last_eval[1] + 1 != evaluation);
                     wr.out_w = f.out_w; wr.out_h = f.out_h;
-                    nr::asi::wilsjo2_run(cmd, device, *ls.w2[1], wr, l->w2, t.mirror, rw, rh, true);
+                    layer_note(*l, 1u, 3u, "not recorded yet");
+                    const bool done = nr::asi::wilsjo2_run(cmd, device, *ls.w2[1], wr, l->w2, t.mirror, rw, rh, true);
+                    if (done) ls.last_eval[1] = evaluation;
+                    else if (!nr::pe::control::layer_has_wait_note(row_number(*l)))
+                        layer_note(*l, 1u, 3u, "waiting for wilsjo2 pass");
                 }
             }
             transition(cmd, f.color, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, st.color);
@@ -6079,9 +6087,14 @@ NVSDK_NGX_Result NR_NGX_MSABI hk_evaluate(ID3D12GraphicsCommandList* cmd, const 
                 nr::pe::renodx_route::CallNetwork network(l->network);
                 nr::pe::renodx_route::CallLayer number(row_number(*l));
                 nr::asi::Wilsjo2Frame wr = wf;
-                wr.reset = wr.reset || hold_released(row_number(*l));
+                wr.reset = wr.reset || hold_released(row_number(*l)) ||
+                           (ls.last_eval[1] && ls.last_eval[1] + 1 != evaluation);
                 wr.out_w = f.out_w; wr.out_h = f.out_h;
-                nr::asi::wilsjo2_run(cmd, device, *ls.w2[1], wr, l->w2, t.copy, rw, rh, true);
+                layer_note(*l, 1u, 3u, "not recorded yet");
+                const bool done = nr::asi::wilsjo2_run(cmd, device, *ls.w2[1], wr, l->w2, t.copy, rw, rh, true);
+                if (done) ls.last_eval[1] = evaluation;
+                else if (!nr::pe::control::layer_has_wait_note(row_number(*l)))
+                    layer_note(*l, 1u, 3u, "waiting for wilsjo2 pass");
             }
             if (inspect && k == ib)
                 inspect_show(cmd, device, chain->inspect, t.inspect_off, t.inspect_off_state, t.inspect_on,
@@ -6153,6 +6166,7 @@ after_layers:
     if (chain->temporal_active) {
         if (entering_after) {
             f.reset = true;
+            wf.reset = true;
             log("[nr] entering Temporal after upscale: feature %u, render %ux%u, output %ux%u, history reset",
                 unsigned(evaluated_feature), f.render_w, f.render_h, f.out_w, f.out_h);
         }
@@ -6190,25 +6204,31 @@ after_layers:
             nr::pe::renodx_route::CallNetwork network(l->network);
             nr::pe::renodx_route::CallLayer number(row_number(*l));
             nr::asi::Wilsjo2Frame wr = wf;
-            wr.reset = wr.reset || hold_released(row_number(*l));
+            wr.reset = wr.reset || hold_released(row_number(*l)) ||
+                       (ls.last_eval[0] && ls.last_eval[0] + 1 != evaluation);
+            layer_note(*l, 0u, 3u, "not recorded yet");
+            bool done = false;
             if (in_place) {
-                nr::asi::wilsjo2_run(cmd, device, *ls.w2[0], wr, l->w2, f.output, uint32_t(od.Width), od.Height, false);
+                done = nr::asi::wilsjo2_run(cmd, device, *ls.w2[0], wr, l->w2, f.output, f.out_w, f.out_h, false);
             } else if (ensure_texture(device, t2.out_copy, t2.out_copy_state, out_fmt, uint32_t(od.Width), od.Height)) {
                 static bool said = false;
                 if (!said) { said = true; log("[nr] wilsjo2 after the upscaler: the output cannot be read and written in place (flags 0x%X); through a copy", unsigned(od.Flags)); }
                 transition(cmd, f.output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
                 transition(cmd, t2.out_copy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
-                copy_region(cmd, t2.out_copy, 0, 0, f.output, 0, 0, uint32_t(od.Width), od.Height);
+                copy_region(cmd, t2.out_copy, 0, 0, f.output, 0, 0, f.out_w, f.out_h);
                 transition(cmd, t2.out_copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                nr::asi::wilsjo2_run(cmd, device, *ls.w2[0], wr, l->w2, t2.out_copy, uint32_t(od.Width), od.Height, false);
+                done = nr::asi::wilsjo2_run(cmd, device, *ls.w2[0], wr, l->w2, t2.out_copy, f.out_w, f.out_h, false);
                 transition(cmd, t2.out_copy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
                 transition(cmd, f.output, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
-                copy_region(cmd, f.output, 0, 0, t2.out_copy, 0, 0, uint32_t(od.Width), od.Height);
+                copy_region(cmd, f.output, 0, 0, t2.out_copy, 0, 0, f.out_w, f.out_h);
                 transition(cmd, f.output, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                 transition(cmd, t2.out_copy, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             } else {
-                copy_refused(*l, od.Format, uint32_t(od.Width), od.Height);
+                copy_refused(*l, od.Format, f.out_w, f.out_h);
             }
+            if (done) ls.last_eval[0] = evaluation;
+            else if (!nr::pe::control::layer_has_wait_note(row_number(*l)))
+                layer_note(*l, 0u, 3u, "waiting for wilsjo2 pass");
         } else if (whole && in_place) {
             run_renodx(cmd, ls, *l, 0, f, f.output, f.out_w, f.out_h, st);
         } else if (ensure_texture(device, t2.out_copy, t2.out_copy_state, out_fmt, f.out_w, f.out_h)) {
@@ -7454,6 +7474,7 @@ struct VkLayerState {
     nr::pe::Processing processing = nr::pe::Processing::kRenoDX;
     Feature* nr[2] = {};                    // the model's feature for each placement: 0 after, 1 before
     nr::asi::Wilsjo2VkOwner* w2[2] = {};    // wilsjo2: its state for each placement
+    uint64_t last_eval[2] = {};             // last evaluation this placement ran on (0 after, 1 before)
 };
 void vk_layer_release(VkLayerState& l) {
     for (auto& p : l.pq) retire_image(p);
@@ -7516,6 +7537,7 @@ struct VkTracked {
     bool held = false;
     int hold_layer = -1;                // as HoldCopy: the row it was held for, its last use
     ULONGLONG hold_ms = 0;
+    uint64_t evaluates = 0;
     bool said = false;
 };
 std::unordered_map<uint32_t, VkTracked> g_vk_features;   // g_lock
@@ -8158,13 +8180,20 @@ void run_after_one(VkCommandBuffer cmd, VkTracked& t2, const Layer& layer, const
             nr::pe::renodx_route::CallNetwork network(l->network);
             nr::pe::renodx_route::CallLayer number(row_number(*l));
             nr::asi::Wilsjo2VkImage target;
-            target.image = output; target.format = VkFormat(oi.Format); target.width = oi.Width; target.height = oi.Height;
+            target.image = output; target.format = VkFormat(oi.Format);
+            target.width = f.out_w; target.height = f.out_h;
+            if (oi.Width > f.out_w || oi.Height > f.out_h) { target.extent_w = oi.Width; target.extent_h = oi.Height; }
             target.layout = f.output_layout;
             // what the output is taken to allow wherever its usage is not known (vk_ref's, as the RenoDX layers read it)
             target.usage = VkImageUsageFlags(vk_ref(f.output, f.output_layout, true, f.output_usage).usage);
             nr::asi::Wilsjo2VkFrame wr = wf;
-            wr.reset = wr.reset || hold_released(row_number(*l));
-            nr::asi::wilsjo2_run_vk(cmd, *ls.w2[0], wr, l->w2, target, oi.Width, oi.Height, false);
+            wr.reset = wr.reset || hold_released(row_number(*l)) ||
+                       (ls.last_eval[0] && ls.last_eval[0] + 1 != t2.evaluates);
+            layer_note(*l, 0u, 3u, "not recorded yet");
+            const bool done = nr::asi::wilsjo2_run_vk(cmd, *ls.w2[0], wr, l->w2, target, f.out_w, f.out_h, false);
+            if (done) ls.last_eval[0] = t2.evaluates;
+            else if (!nr::pe::control::layer_has_wait_note(row_number(*l)))
+                layer_note(*l, 0u, 3u, "waiting for wilsjo2 pass");
         } else if (whole) {
             run_renodx_vk(cmd, ls, *l, 0, f, vk_ref(f.output, f.output_layout, true, f.output_usage), f.out_w, f.out_h);
         } else if (ensure_image(t2.out_copy, VkFormat(oi.Format), f.out_w, f.out_h)) {
@@ -8232,9 +8261,14 @@ void run_before_one(VkCommandBuffer cmd, VkTracked& t, const Layer& layer, const
             if (copy.width > rw || copy.height > rh) { target.extent_w = copy.width; target.extent_h = copy.height; }
             target.usage = VkImageUsageFlags(copy.usage);
             nr::asi::Wilsjo2VkFrame wr = wf;
-            wr.reset = wr.reset || hold_released(row_number(*l));
+            wr.reset = wr.reset || hold_released(row_number(*l)) ||
+                       (ls.last_eval[1] && ls.last_eval[1] + 1 != t.evaluates);
             wr.out_w = f.out_w; wr.out_h = f.out_h;
-            nr::asi::wilsjo2_run_vk(cmd, *ls.w2[1], wr, l->w2, target, rw, rh, true);
+            layer_note(*l, 1u, 3u, "not recorded yet");
+            const bool done = nr::asi::wilsjo2_run_vk(cmd, *ls.w2[1], wr, l->w2, target, rw, rh, true);
+            if (done) ls.last_eval[1] = t.evaluates;
+            else if (!nr::pe::control::layer_has_wait_note(row_number(*l)))
+                layer_note(*l, 1u, 3u, "waiting for wilsjo2 pass");
         }
     }
 }
@@ -8710,7 +8744,8 @@ bool vk_present_run(VkCommandBuffer cmd, VkPresentPath& P, const std::shared_ptr
                 pl.w2_reset = !done;
                 if (done && age.gathering() && !layer.w2.frame_reuse && !g->depth.image)   // (as on D3D12)
                     layer_note(layer, 2, 3, "waits for the game's depth");
-                if (!done) layer_note(layer, 2, 3, "its run could not be recorded (see the log)");
+                if (!done && !nr::pe::control::layer_has_wait_note(row_number(layer)))
+                    layer_note(layer, 2, 3, "its run could not be recorded (see the log)");
                 ran |= done;
                 return;
             }
@@ -10657,6 +10692,7 @@ NVSDK_NGX_Result NR_NGX_MSABI hk_vk_evaluate(VkCommandBuffer cmd, const NVSDK_NG
         guard.unlock();
         return real_vk_evaluate(cmd, h, p, callback);
     }
+    const uint64_t evaluation = ++t.evaluates;
     VkFrame f;
     const bool inputs_ready = read_vk_frame(p, t, f);
     if (!inputs_ready) {
@@ -10766,6 +10802,7 @@ NVSDK_NGX_Result NR_NGX_MSABI hk_vk_evaluate(VkCommandBuffer cmd, const NVSDK_NG
     const auto it = g_vk_features.find(evaluated_feature);
     if (it == g_vk_features.end()) return r;
     VkTracked& t2 = it->second;
+    if (published_chain_version != plan.chain->version || t2.evaluates != evaluation) return r;
     run_after_vk(cmd, t2, after, f, wf, nr_on, plan.chain->inspect, !plan.present_takes);
     return r;
 }
@@ -11441,6 +11478,7 @@ NVSDK_NGX_Result NR_NGX_MSABI hk_d11_evaluate(ID3D11DeviceContext* ctx, const NV
         guard.unlock();
         return real_d11_evaluate(ctx, h, p, callback);
     }
+    const uint64_t evaluation = ++t.vk.evaluates;
     ID3D11Device* device = nullptr;
     ctx->GetDevice(&device);
     // NR Control, drawn by this module over the game's D3D11 swap chain (nr_pe_menu.hpp's D3D11 overlay), from the
@@ -11655,6 +11693,7 @@ NVSDK_NGX_Result NR_NGX_MSABI hk_d11_evaluate(ID3D11DeviceContext* ctx, const NV
     const auto it = g_d11_features.find(evaluated_feature);
     if (it == g_d11_features.end()) return r;
     D11Tracked& t2 = it->second;
+    if (published_chain_version != plan.chain->version || t2.vk.evaluates != evaluation) return r;
     VkCommandBuffer cmd = d11_begin();
     if (!cmd) return r;
     nr::gpu::Scope recording(nr::gpu::recording(cmd));

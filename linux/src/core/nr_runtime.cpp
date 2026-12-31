@@ -3305,7 +3305,9 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
     const bool wide = frame.format == VK_FORMAT_R16G16B16A16_SFLOAT || frame.format == VK_FORMAT_R16G16B16A16_UNORM;
     const bool store_direct = colour_direct && impl_->direct_out && c.apply_model && frame.format == s.surf0.format &&
         direct_store_env != 0 &&
-        (tgt ? (tgt->usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0
+        (tgt ? (tgt->usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 &&
+                   (!tgt->image_width || tgt->image_width == tgt->width) &&
+                   (!tgt->image_height || tgt->image_height == tgt->height)
              : (direct_store_env == 1 || wide) && (frame.usage & VK_IMAGE_USAGE_STORAGE_BIT));
     // the plain path (no temporal, no engine frame) samples the caller's colour in place
     // too - the input copy goes. Research switch NR_PLAIN_DIRECT=0 turns it off.

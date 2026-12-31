@@ -589,6 +589,7 @@ struct Session::Impl {
     static constexpr uint64_t kUnnamedStack = 0xFFFFFFu;
     void release_everywhere(uint64_t feature) {
         for (auto& e : cache) e.runtime->release_feature(feature);
+        if (real_temporal_clock) real_temporal_clock->features.erase(feature);
     }
     // RenoDX's neutral guides (NRPresentGuides): zero motion vectors at the frame's extent, for a Present-path frame
     // without the game's (Optional) or always (Never). Made and cleared on first use, kept.
@@ -1415,13 +1416,18 @@ struct Session::Impl {
     };
     std::map<uint64_t, HistoryEstimate> temporal_seen;
     uint32_t temporal_slots=1;
+    uint64_t temporal_parent{};
+    uint64_t temporal_key() const { return temporal_parent ? temporal_parent : current_feature; }
     struct SlotScope {
         Impl& owner;
         uint32_t previous;
-        SlotScope(Impl& s, uint32_t count) : owner(s), previous(s.temporal_slots) {
+        uint64_t previous_parent;
+        SlotScope(Impl& s, uint32_t count, uint64_t parent = 0)
+            : owner(s), previous(s.temporal_slots), previous_parent(s.temporal_parent) {
             owner.temporal_slots=std::max(1u,count);
+            owner.temporal_parent = parent;
         }
-        ~SlotScope() { owner.temporal_slots=previous; }
+        ~SlotScope() { owner.temporal_slots=previous; owner.temporal_parent=previous_parent; }
     };
     std::shared_ptr<TemporalClock> real_temporal_clock=std::make_shared<TemporalClock>();
     std::chrono::steady_clock::time_point reuse_logged{};
@@ -1835,8 +1841,9 @@ uint64_t Session::Impl::need_for(int net, uint32_t w, uint32_t h, bool* on_this_
     // An active parent may own multiple independent pass histories.
     uint64_t history=0;
     const auto cutoff=std::chrono::steady_clock::now()-std::chrono::seconds(2);
+    const uint64_t active_key = temporal_key();
     for(const auto& [id, entry]:temporal_seen)
-        if(id==current_feature || (entry.width==w && entry.height==h && entry.seen>=cutoff)) {
+        if(id==active_key || (entry.width==w && entry.height==h && entry.seen>=cutoff)) {
             // Reprice this parent at the proposed DRS extent, sharing four scratch images.
             history+=temporal_history_bytes(entry.settings,w,h,entry.slots);
         }
@@ -2417,12 +2424,13 @@ bool Session::Impl::ensure_runtime_(const Controls& controls, uint32_t w, uint32
     // Lazy Temporal images are absent from the initial build ledger. Reserve
     // the base image footprint at actual NR extent (before alignment).
     const auto cutoff=last_call-std::chrono::seconds(2);
+    const uint64_t key = temporal_key();
     if(controls.reuse_every>=2) {
         auto settings=controls.temporal;
         settings.enabled=true;
         // Key by parent only. Synthetic pass ids can collide with legacy Present.
-        temporal_seen[current_feature]={settings,temporal_slots,w,h,last_call};
-    } else temporal_seen.erase(current_feature);
+        temporal_seen[key]={settings,temporal_slots,w,h,last_call};
+    } else temporal_seen.erase(key);
     for(auto i=temporal_seen.begin();i!=temporal_seen.end();) {
         if(i->second.seen<cutoff) i=temporal_seen.erase(i);
         else ++i;
@@ -3820,6 +3828,8 @@ void Session::outer_end(VkCommandBuffer cmd) {
     s.read_outer_timing();
 }
 
+void Session::outer_abort() { impl_->outer_open = false; }
+
 wilsjo2::SpatialLayout Session::spatial_layout() const { return impl_->w2_spatial; }
 bool Session::spatial_active() const { return impl_->w2_spatial_on; }
 float Session::gpu_ms() const {
@@ -4106,8 +4116,11 @@ bool Session::run_after(ID3D12Device* device, ID3D12GraphicsCommandList* list,
     if (!target.usable()) { s.status = describe_rejection(target, "output"); return false; }
     s.size_hint_px = guide_pixels(resources);
     // (the .asi, a dynamic resolution) the picture in a larger texture of its own: its extent
+    const bool have_picture = resources.picture_width && resources.picture_height &&
+                              resources.picture_width <= target.width && resources.picture_height <= target.height;
     const bool pictured = picture_inside(resources, target.width, target.height);
-    const uint32_t pw = pictured ? resources.picture_width : target.width, ph = pictured ? resources.picture_height : target.height;
+    const uint32_t pw = have_picture ? resources.picture_width : target.width,
+                   ph = have_picture ? resources.picture_height : target.height;
     if (resources.wilsjo2) {   // a wilsjo2 layer (the ReShade route): its flow on the output, in place
         Controls net{};
         if (!s.wilsjo2_prepare(*resources.wilsjo2, resources.feature, pw, ph, target.format,
@@ -4175,7 +4188,10 @@ bool Session::run_after(ID3D12Device* device, ID3D12GraphicsCommandList* list,
         s.leave_list(device, piece_lists.last_list, *piece_lists.last_rec);
         return ran;
     }
-    if (!s.ensure_runtime(controls, pw, ph, target.format)) return false;
+    {
+        Impl::SlotScope slots(s, resources.temporal_slots ? resources.temporal_slots : 1u, resources.temporal_parent);
+        if (!s.ensure_runtime(controls, pw, ph, target.format)) return false;
+    }
 
     // In place: the upscaler already wrote this and nobody is waiting for a
     // different resource, so there is nothing to rebind.
@@ -4196,15 +4212,20 @@ bool Session::run_after(ID3D12Device* device, ID3D12GraphicsCommandList* list,
     if (input) {
         if (!resources.motion || !s.runtime || !s.runtime->takes_target(controls)) return false;
         const auto source = colour_handle(device, input, input_state);
-        if (!source.usable() || source.format != target.format || source.width != target.width ||
-            source.height != target.height || !(source.usage & VK_IMAGE_USAGE_SAMPLED_BIT))
+        const bool dims_ok = have_picture
+            ? (source.width >= pw && source.height >= ph)
+            : (source.width == target.width && source.height == target.height);
+        if (!source.usable() || source.format != target.format || !dims_ok ||
+            !(source.usage & VK_IMAGE_USAGE_SAMPLED_BIT))
             return false;
         engine.target = frame;
-        engine.colour.image = source.image;
-        engine.colour.before = engine.colour.after = source.layout;
-        engine.colour.usage = source.usage;
+        engine.colour = ColourFrame{};
+        fill(&engine.colour, source);
+        if (source.width > pw || source.height > ph) narrow(&engine.colour, pw, ph);
     }
     engine.feature = resources.feature;
+    engine.interleaved_slot = resources.interleaved_slot;
+    engine.interleaved_slots = resources.interleaved_slots;
     engine.reset = resources.reset;
     engine.motion_scale_x = resources.motion_scale_x;
     engine.motion_scale_y = resources.motion_scale_y;
@@ -4220,7 +4241,7 @@ bool Session::run_after(ID3D12Device* device, ID3D12GraphicsCommandList* list,
         apply_guide_subrect(&engine.depth, resources.depth_subrect, "depth", &engine.depth_x, &engine.depth_y);
     // a wilsjo2 layer's Interleaved pass: the history it made (RGBA16F at the network's size, UNORDERED_ACCESS)
     if (resources.history) fill(&engine.history, resource_handle(device, resources.history, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
-    if (pictured && engine.history.image && (engine.history.width > pw || engine.history.height > ph))
+    if (have_picture && engine.history.image && (engine.history.width > pw || engine.history.height > ph))
         narrow(&engine.history, pw, ph);   // (the network's size: the picture's)
     if (input && !motion_vk) return false;   // the plain path works in place: the caller seeds
     s.resized(resources.feature, frame.width, frame.height);   // (the network's history: FeatureOwners in Runtime::record)
@@ -5575,6 +5596,7 @@ public:
     }
     bool has(nr::wilsjo2::Mode mode) const override { return s_.w2_stage && s_.w2_stage->has(mode); }
     bool has_fast() const override { return !s_.w2_stage || s_.w2_stage->has_fast(); }
+    bool temporal_active() const override { return NR_ARCH_RDNA3 && net_.reuse_every >= 2; }
     bool compose_slot_motion() const override {
         return net_.reuse_every>=2 && s_.w2_stage && s_.w2_stage->has_il_motion();
     }
@@ -7208,8 +7230,11 @@ VkImage Session::run_vulkan(const DeviceHandles& handles, VkCommandBuffer cmd,
     }
     s.size_hint_px = std::max(uint64_t(frame.motion ? frame.motion_width : 0) * (frame.motion ? frame.motion_height : 0),
                               uint64_t(frame.depth ? frame.depth_width : 0) * (frame.depth ? frame.depth_height : 0));
-    if (!s.ensure_runtime(controls, frame.width, frame.height, frame.colour_format))
-        return VK_NULL_HANDLE;
+    {
+        Impl::SlotScope slots(s, frame.temporal_slots ? frame.temporal_slots : 1u, frame.temporal_parent);
+        if (!s.ensure_runtime(controls, frame.width, frame.height, frame.colour_format))
+            return VK_NULL_HANDLE;
+    }
     }
 
     ColourFrame colour{};
@@ -7243,6 +7268,8 @@ VkImage Session::run_vulkan(const DeviceHandles& handles, VkCommandBuffer cmd,
         vk_extent(engine.target, frame.output_image_width, frame.output_image_height);
     }
     engine.feature = frame.feature;
+    engine.interleaved_slot = frame.interleaved_slot;
+    engine.interleaved_slots = frame.interleaved_slots;
     engine.reset = frame.reset;
     s.resized(frame.feature, frame.width, frame.height);   // (the network's history: FeatureOwners in Runtime::record)
     engine.motion_scale_x = frame.motion_scale_x;

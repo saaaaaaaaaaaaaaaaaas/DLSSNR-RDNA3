@@ -1307,13 +1307,16 @@ Feature* create_d3d12(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, void
 // vectors arrive already scaled by the working/active ratio the caller computed
 // (DlssNr_Dx12.cpp: guideMvScaleX * workWidth/width). The reference forwarder computes no ratio of its
 // own -- it writes the number it is given straight into DLSSNR.MVecScaleX -- and neither does this.
+uint64_t feature_id(const Feature* f) { return f ? f->id : 0; }
+
 int evaluate_d3d12(ID3D12GraphicsCommandList* cmd, Feature* f, void* params, ID3D12Resource* color,
                    ID3D12Resource* depth, ID3D12Resource* motion, ID3D12Resource* output,
                    unsigned int width, unsigned int height, const Rect& depth_rect,
                    const Rect& motion_rect, int depth_inverted, int reset, const Controls6& controls,
-                   float mv_scale_x, float mv_scale_y) {
+                   float mv_scale_x, float mv_scale_y, bool* ran_out) {
     std::lock_guard<std::mutex> guard(g_lock);
     g_last_error.clear();
+    if (ran_out) *ran_out = false;
 
     if (!f || !cmd || !color || !output) {
         g_last_error = "invalid model feature or resources";
@@ -1347,9 +1350,23 @@ int evaluate_d3d12(ID3D12GraphicsCommandList* cmd, Feature* f, void* params, ID3
     const D3D12_RESOURCE_STATES kColorState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     const D3D12_RESOURCE_STATES kOutputState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     const auto seed = [&] {
+        if (color == output) return;
+        const D3D12_RESOURCE_DESC cd = color->GetDesc(), od = output->GetDesc();
         barrier(cmd, color, kColorState, D3D12_RESOURCE_STATE_COPY_SOURCE);
         barrier(cmd, output, kOutputState, D3D12_RESOURCE_STATE_COPY_DEST);
-        cmd->CopyResource(output, color);
+        if (cd.Width == od.Width && cd.Height == od.Height) {
+            cmd->CopyResource(output, color);
+        } else {
+            const UINT cw = UINT(std::min<uint64_t>(width ? width : cd.Width, std::min(cd.Width, od.Width)));
+            const UINT ch = std::min<UINT>(height ? height : cd.Height, std::min(cd.Height, od.Height));
+            if (cw && ch) {
+                D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+                src.pResource = color; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                dst.pResource = output; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                const D3D12_BOX box{0, 0, 0, cw, ch, 1};
+                cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+            }
+        }
         barrier(cmd, color, D3D12_RESOURCE_STATE_COPY_SOURCE, kColorState);
         barrier(cmd, output, D3D12_RESOURCE_STATE_COPY_DEST, kOutputState);
     };
@@ -1402,7 +1419,14 @@ int evaluate_d3d12(ID3D12GraphicsCommandList* cmd, Feature* f, void* params, ID3
     // The caller's flag and nothing else: every feature has its own history now.
     resources.reset = reset != 0;
     // a wilsjo2 layer's Passes (fast) Interleaved pass: the history it made for this call
-    resources.history = static_cast<ID3D12Resource*>(nr::pe::renodx_route::call_history().d3d12);
+    {
+        const auto& h = nr::pe::renodx_route::call_history();
+        resources.history = static_cast<ID3D12Resource*>(h.d3d12);
+        resources.interleaved_slot = h.interleaved_slot;
+        resources.interleaved_slots = h.interleaved_slots;
+        resources.temporal_slots = h.temporal_slots;
+        resources.temporal_parent = h.temporal_parent;
+    }
     // (the .asi, a dynamic resolution) its textures made for a range of sizes: the picture's extent in them
     if (const auto cf = nr::pe::renodx_route::current_frame(); cf.known && cf.picture_width && cf.picture_height) {
         resources.picture_width = cf.picture_width; resources.picture_height = cf.picture_height;
@@ -1474,6 +1498,7 @@ int evaluate_d3d12(ID3D12GraphicsCommandList* cmd, Feature* f, void* params, ID3
         uav.UAV.pResource = nullptr;
         cmd->ResourceBarrier(1, &uav);
         if (!skipped) ran = session.run_after(device, cmd, output, kOutputState, resources, f->controls);
+        if (ran_out) *ran_out = ran;
         wp->ran = ran;
         const nr::pe::renodx_route::Wilsjo2Facts facts = w2_present_facts(session, f);
         log_evaluate(f, "D3D12", width, height, static_cast<const void*>(color), static_cast<const void*>(output),
@@ -1536,6 +1561,7 @@ int evaluate_d3d12(ID3D12GraphicsCommandList* cmd, Feature* f, void* params, ID3
             cmd = nr::pe::present_tail(cmd);
             if (!ran) seed();
         }
+        if (ran_out) *ran_out = ran;
         const bool nr_ran = ran && rf.settings.nr_enabled;   // (NR off: the stage copied the colour - not NR run)
         log_evaluate(f, "D3D12", width, height, static_cast<const void*>(color), static_cast<const void*>(output),
                      resources.reset, nr_ran, nr_ran ? nullptr : ran ? "NR is off" : session.failed() ? "failed"
@@ -1561,6 +1587,7 @@ int evaluate_d3d12(ID3D12GraphicsCommandList* cmd, Feature* f, void* params, ID3
         seed();
         ran = skipped ? false : session.run_after(device, cmd, output, kOutputState, resources, f->controls);
     }
+    if (ran_out) *ran_out = ran;
 
     // (b) the model's answer, from the same resource in the same state, so the only difference
     // between the two buffers is what run_after recorded between them.
@@ -2007,14 +2034,21 @@ int evaluate_vk_asi(void* cmd_buffer, Feature* f, const VkImageRef& colour, cons
     frame.depth_inverted = (depth_inverted != 0) != (debug_depth() == DebugDepth::Flip);
     frame.feature = f->id;
     frame.reset = reset != 0;
-    if (const auto& h = nr::pe::renodx_route::call_history(); h.vk_image) {   // a wilsjo2 Interleaved pass's history
-        frame.history = (VkImage)(uintptr_t)h.vk_image;
-        frame.history_format = VkFormat(h.vk_format);
-        frame.history_width = h.width; frame.history_height = h.height;
-        if (h.width > frame.width || h.height > frame.height) {   // (a dynamic resolution: the network's size is the picture's)
-            frame.history_image_width = h.width; frame.history_image_height = h.height;
-            frame.history_width = frame.width; frame.history_height = frame.height;
+    {
+        const auto& h = nr::pe::renodx_route::call_history();
+        if (h.vk_image) {   // a wilsjo2 Interleaved pass's history
+            frame.history = (VkImage)(uintptr_t)h.vk_image;
+            frame.history_format = VkFormat(h.vk_format);
+            frame.history_width = h.width; frame.history_height = h.height;
+            if (h.width > frame.width || h.height > frame.height) {   // (a dynamic resolution: the network's size is the picture's)
+                frame.history_image_width = h.width; frame.history_image_height = h.height;
+                frame.history_width = frame.width; frame.history_height = frame.height;
+            }
         }
+        frame.interleaved_slot = h.interleaved_slot;
+        frame.interleaved_slots = h.interleaved_slots;
+        frame.temporal_slots = h.temporal_slots;
+        frame.temporal_parent = h.temporal_parent;
     }
     frame.motion_scale_x = normalized_mv_scale(
         mv_scale_x, motion_rect.width ? motion_rect.width : frame.motion_width ? frame.motion_width : frame.width);
@@ -2107,7 +2141,7 @@ int evaluate_vk_asi(void* cmd_buffer, Feature* f, const VkImageRef& colour, cons
                          frame.width, frame.height);
     else if (!ran && !in_place)
         copy_into_output(cmd, frame.colour, frame.colour_layout, output_image, frame.width, frame.height);
-    const bool nr_off = ran && !rf.settings.nr_enabled;   // (the stage copied the colour)
+    const bool nr_off = ran && renodx && !rf.settings.nr_enabled;   // (the stage copied the colour)
     const char* why = ran ? (nr_off ? "NR is off" : nullptr) : session.failed() ? "failed" : session.building() ? "building" : "declined";
     log_evaluate(f, "Vulkan", frame.width, frame.height, (const void*)(uintptr_t)(frame.colour),
                  (const void*)(uintptr_t)(output_image), frame.reset, ran && !nr_off, why, session.gpu_ms(), session.network_ms());

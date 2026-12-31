@@ -161,6 +161,8 @@ class Session {
         // (the .asi, a dynamic resolution) the colour / output / history are textures of its own made for a range of sizes:
         // the picture's extent in them (from the origin); 0: the textures' own (renodx_route::Frame::picture_*)
         uint32_t picture_width{}, picture_height{};
+        uint32_t interleaved_slot{}, interleaved_slots{}, temporal_slots{};
+        uint64_t temporal_parent{};
     };
 
     ID3D12Resource* run(ID3D12Device* device, ID3D12GraphicsCommandList* list,
@@ -277,6 +279,7 @@ class Session {
     // The device-local heap NR's device has: this process's use of it, its budget and its size (false: not known).
     bool video_memory(uint64_t* usage, uint64_t* budget, uint64_t* heap) const;
     void outer_end(VkCommandBuffer cmd);
+    void outer_abort();
     // The call's layer has an outer run whose network recordings were timed: network_ms() is the whole run's (every
     // pass), not one recording's.
     bool network_ms_whole_run() const;
@@ -360,6 +363,8 @@ class Session {
         bool reset{};
         // As EngineResources::history (GENERAL)
         VkImage history{}; VkFormat history_format{VK_FORMAT_UNDEFINED}; uint32_t history_width{}, history_height{};
+        uint32_t interleaved_slot{}, interleaved_slots{}, temporal_slots{};
+        uint64_t temporal_parent{};
         bool upscaler_input{};   // as D3D11Frame::upscaler_input
         bool linear_hdr{};       // as D3D11Frame::linear_hdr
         // The caller's output (optional): the network reads `colour` in place and writes
